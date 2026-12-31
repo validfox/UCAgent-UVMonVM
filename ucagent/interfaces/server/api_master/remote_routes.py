@@ -17,7 +17,7 @@ from ucagent.core.remote import load_preferences, save_preferences
 from ucagent.core.remote.cshrc import locate_local_project
 from ucagent.core.remote.preflight import preflight
 from ucagent.core.remote.result import parse_result_json, review_gsim_result
-from ucagent.core.remote.run import run_gsim
+from ucagent.core.remote.run import run_gsim, run_gsim_receipt
 from ucagent.core.remote.ssh import RemoteError, build_ssh_command, run_remote, tcsh_quote
 from ucagent.interfaces.server.api_master.common import (
     Body,
@@ -167,14 +167,27 @@ def register_remote_routes(app, master, check_password) -> None:
             timeout = 1200.0
         timeout = min(max(timeout, 10.0), 7200.0)
         load_bashrc = _as_bool(body.get("load_bashrc")) if "load_bashrc" in body else _as_bool(prefs.get("load_bashrc"))
+        receipt_name = str(body.get("receipt_name") or "").strip()
+        output_dir = str(body.get("output_dir") or "ai-docs").strip() or "ai-docs"
         try:
-            result = run_gsim(
-                host, windows_path, linux_path, mode=mode, test=test, seed=seed,
-                wave=_as_bool(body.get("wave")), clean=_as_bool(body.get("clean")), block=block,
-                regr_list=regr_list, group=group, cov=_as_bool(body.get("cov")),
-                load_bashrc=load_bashrc, timeout=timeout,
-                connect_timeout=int(prefs.get("connect_timeout") or 15) or 15,
-            )
+            if receipt_name:
+                # uvmonvm receipt semantics: archive into {OUT}/receipts/<receipt_name>/ (same-name overwrite).
+                result = run_gsim_receipt(
+                    host, windows_path, linux_path, mode=mode, test=test, seed=seed,
+                    wave=_as_bool(body.get("wave")), clean=_as_bool(body.get("clean")), block=block,
+                    regr_list=regr_list, group=group, cov=_as_bool(body.get("cov")),
+                    load_bashrc=load_bashrc, timeout=timeout,
+                    connect_timeout=int(prefs.get("connect_timeout") or 15) or 15,
+                    receipt_name=receipt_name, output_dir=output_dir, save=True,
+                )
+            else:
+                result = run_gsim(
+                    host, windows_path, linux_path, mode=mode, test=test, seed=seed,
+                    wave=_as_bool(body.get("wave")), clean=_as_bool(body.get("clean")), block=block,
+                    regr_list=regr_list, group=group, cov=_as_bool(body.get("cov")),
+                    load_bashrc=load_bashrc, timeout=timeout,
+                    connect_timeout=int(prefs.get("connect_timeout") or 15) or 15,
+                )
         except (FileNotFoundError, OSError, ValueError) as error:
             raise HTTPException(400, str(error)) from error
         return {"status": "ok", "data": result}

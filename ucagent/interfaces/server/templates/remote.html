@@ -114,7 +114,7 @@ pre{margin:0;padding:10px;border-radius:10px;background:var(--surface2);overflow
 
   <section class="section" aria-labelledby="run-title">
     <h2 id="run-title">运行 gsim 并归档回执（W3）</h2>
-    <div class="muted">单测 <code>python3 $DV_ROOT/script/grievous.py -t &lt;test&gt; [-b &lt;block&gt;] [-w] [-s seed] [-c]</code>；回归 <code>-r &lt;list&gt; -g &lt;group&gt; [-cov -cm] [-b &lt;block&gt;]</code>。结果归档到 <code>&lt;项目&gt;\ai-docs\remote-runs\&lt;run_id&gt;\</code>（result.json、grievous.log、latest_sim.log、dashboard.html、receipt.json）。</div>
+    <div class="muted">单测 <code>python3 $DV_ROOT/script/grievous.py -t &lt;test&gt; [-b &lt;block&gt;] [-w] [-s seed] [-c]</code>；回归 <code>-r &lt;list&gt; -g &lt;group&gt; [-cov -cm] [-b &lt;block&gt;]</code>。默认归档到 <code>&lt;项目&gt;\ai-docs\remote-runs\&lt;run_id&gt;\</code>；若选了「回执名 receipt_name」，则归档到 <code>&lt;项目&gt;\ai-docs\receipts\&lt;name&gt;\</code>（同名覆盖 + receipt.json 指纹，供 uvmonvm Checker 使用）。</div>
     <div class="fields">
       <label>单测名 test<input id="runTest" placeholder="hello_world" value="hello_world"></label>
       <label>模块名 block（顶层留空）<input id="runBlock" placeholder=""></label>
@@ -130,6 +130,16 @@ pre{margin:0;padding:10px;border-radius:10px;background:var(--surface2);overflow
     <div class="fields">
       <label>回归列表 regr_list（dv/regr 下文件名）<input id="runRegrList" placeholder="ai.lst" value="ai.lst"></label>
       <label>group（必须与 regr 列表里的分组名一致，如 ai.lst 的是 A；不匹配时 gsim 不会产生回归目录）<input id="runGroup" value="default"></label>
+      <label>回执名 receipt_name（可选；选用后归档到 &lt;项目&gt;\ai-docs\receipts\&lt;name&gt;\ 并做同名覆盖/指纹，供 uvmonvm Checker 使用）
+        <select id="runReceipt">
+          <option value="">（不写入 receipts；仍归档 remote-runs）</option>
+          <option value="compile">compile</option>
+          <option value="smoke">smoke</option>
+          <option value="case_run">case_run</option>
+          <option value="coverage">coverage</option>
+          <option value="final_regression">final_regression</option>
+        </select>
+      </label>
     </div>
     <div class="row">
       <label style="flex-direction:row;display:flex;align-items:center;gap:6px;color:var(--text)"><input type="checkbox" id="runCov" checked style="width:14px;height:14px"> -cov -cm（覆盖率）</label>
@@ -320,6 +330,8 @@ async function runGsim(mode) {
     body.group = $('runGroup').value.trim() || 'default';
     body.cov = $('runCov').checked;
   }
+  const rn = $('runReceipt').value;
+  if (rn) body.receipt_name = rn;
   const status = mode === 'single' ? $('runSingleStatus') : $('runRegrStatus');
   const otherStatus = mode === 'single' ? $('runRegrStatus') : $('runSingleStatus');
   const out = $('runOut');
@@ -356,7 +368,8 @@ async function runGsim(mode) {
       'exit_code: ' + d.exit_code + '   duration_s: ' + d.duration_s,
       'result: ' + (d.result_path || ''),
       'archive: ' + (d.archive_dir || '') + (d.archive_error ? '   archive_error: ' + d.archive_error : ''),
-      'receipt: ' + (d.receipt_path || '')
+      'receipt: ' + (d.receipt_path || ''),
+      'receipt(uvmonvm): ' + (d.receipt_rel_path || '') + (d.receipt_name ? '  [' + d.receipt_name + ']' : '')
     ].join('\n');
     out.textContent = head + '\n\n' + JSON.stringify(d.review, null, 2);
     if (!d.ok && d.stdout_tail) {

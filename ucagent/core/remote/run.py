@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -394,3 +395,56 @@ def run_gsim(
         "stdout_tail": _tail(executed.stdout, 1000),
         "stderr_tail": _tail(executed.stderr, 500),
     }
+
+
+# ---------------------------------------------------------------------------
+# Shared "uvmonvm receipt" archive semantics (used by the UvmRun tool, Web API and CLI).
+RECEIPT_NAMES = ("compile", "smoke", "case_run", "coverage", "final_regression")
+DEFAULT_RECEIPT_NAMES = {"single": "smoke", "regression": "case_run"}
+_RECEIPT_FILES = ("result.json", "grievous.log", "latest_sim.log", "receipt.json", "dashboard.html")
+
+
+def normalize_receipt_name(receipt_name: str, mode: str) -> str:
+    """Return a valid uvmonvm receipt name ('' -> default by mode)."""
+    name = (receipt_name or "").strip() or DEFAULT_RECEIPT_NAMES.get(mode, "smoke")
+    if name not in RECEIPT_NAMES:
+        raise ValueError(f"receipt_name must be one of {list(RECEIPT_NAMES)}")
+    return name
+
+
+def clear_receipt_files(archive_root: Path) -> None:
+    """Drop previous receipt files (same-name overwrite; a failed rerun must not leave a stale receipt)."""
+    for name in _RECEIPT_FILES:
+        target = archive_root / name
+        if target.is_file():
+            target.unlink()
+
+
+def run_gsim_receipt(host: str, windows_path: str, linux_path: str, *, receipt_name: str = "",
+                     output_dir: str = "ai-docs", save: bool = True, **kwargs: Any) -> Dict[str, Any]:
+    """Run gsim and archive into ``{project_root}/{output_dir}/receipts/<receipt_name>/`` (uvmonvm semantics).
+
+    Extra kwargs are passed straight to :func:`run_gsim`
+    (mode/test/regr_list/group/block/cov/wave/clean/seed/load_bashrc/timeout/connect_timeout/runner).
+    Same-name overwrite: old receipt files are removed before the run; ``save=False`` archives to a scratch
+    directory outside the project. Returns the run_gsim payload plus ``receipt_name``, ``receipt_dir``
+    and ``receipt_rel_path`` (relative to project_root; '' when save=False or no receipt.json was written).
+    """
+    mode = str(kwargs.get("mode", "single"))
+    name = normalize_receipt_name(receipt_name, mode)
+    local = locate_local_project(windows_path)
+    project_root = Path(local["project_root"])
+    if save:
+        archive_root = project_root / output_dir / "receipts" / name
+        archive_root.mkdir(parents=True, exist_ok=True)
+        clear_receipt_files(archive_root)
+    else:
+        archive_root = Path(tempfile.mkdtemp(prefix="uvmonvm_run_"))
+    result = dict(run_gsim(host, windows_path, linux_path, archive_root=str(archive_root), **kwargs))
+    receipt_rel = ""
+    if save and (archive_root / "receipt.json").is_file():
+        receipt_rel = (archive_root / "receipt.json").relative_to(project_root).as_posix()
+    result["receipt_name"] = name
+    result["receipt_dir"] = str(archive_root)
+    result["receipt_rel_path"] = receipt_rel
+    return result

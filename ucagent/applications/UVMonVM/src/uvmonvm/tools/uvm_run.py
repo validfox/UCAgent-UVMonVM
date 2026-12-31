@@ -2,13 +2,12 @@
 from __future__ import annotations
 
 import re
-import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ucagent import PluginContext, UCTool, remote_load_preferences, remote_run_gsim
+from ucagent import PluginContext, UCTool, remote_load_preferences, remote_run_gsim_receipt
 
 from ..wrapper.result import review_receipt
 
@@ -139,34 +138,19 @@ class UvmRun(UCTool):
                     "error": "linux_path is empty and cannot be derived (host needs user@host form or configure linux_path)",
                     "next_action": "Set the Linux project path (default ~/projects/<PRJ_NAME>) on the Web /remote/ page.",
                 }
-        if save:
-            archive_root = root / self.output_dir / "receipts" / name
-            try:
-                archive_root.mkdir(parents=True, exist_ok=True)
-                # Same-name overwrite: drop the previous receipt files so a failed rerun
-                # can never leave a stale, apparently-valid receipt behind.
-                for stale_name in ("result.json", "grievous.log", "latest_sim.log", "receipt.json", "dashboard.html"):
-                    stale = archive_root / stale_name
-                    if stale.is_file():
-                        stale.unlink()
-            except OSError as error:
-                return {"ok": False, "error_code": "RECEIPT_DIRECTORY_ERROR", "error": str(error)}
-            archive_root_text = str(archive_root)
-        else:
-            archive_root_text = tempfile.mkdtemp(prefix="uvmonvm_run_")
         try:
-            result = remote_run_gsim(
+            result = remote_run_gsim_receipt(
                 host, windows_path, linux_path,
                 mode=mode, test=test.strip(), seed=str(seed or "").strip(), wave=bool(wave), clean=bool(clean),
                 block=block.strip(), regr_list=regr_list.strip(), group=group.strip(), cov=bool(cov),
                 load_bashrc=bool(prefs.get("load_bashrc")), timeout=float(timeout_s),
-                archive_root=archive_root_text,
+                receipt_name=name, output_dir=self.output_dir, save=bool(save),
             )
         except Exception as error:  # noqa: BLE001 - SSH/remote failures go back to the model as data
             return {"ok": False, "error_code": "REMOTE_RUN_ERROR", "error": str(error),
                     "next_action": "Check the SSH connectivity / /remote/ configuration, then retry."}
 
-        archive = Path(archive_root_text)
+        archive = Path(result.get("receipt_dir") or "")
         result_file = archive / "result.json"
         local_review = review_receipt(result_file) if result_file.is_file() else {}
         remote_review = result.get("review") or {}
@@ -185,10 +169,7 @@ class UvmRun(UCTool):
                 "warnings": list(remote_review.get("warnings") or local_review.get("warnings") or []),
                 "summary": remote_review.get("summary") or local_review.get("summary") or {},
             }
-        receipt_rel = ""
-        receipt_file = archive / "receipt.json"
-        if save and receipt_file.is_file():
-            receipt_rel = receipt_file.relative_to(root).as_posix()
+        receipt_rel = str(result.get("receipt_rel_path") or "")
         ok = bool(result.get("ok"))
         payload: Dict[str, Any] = {
             "ok": ok,

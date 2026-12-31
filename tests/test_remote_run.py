@@ -6,6 +6,7 @@ from ucagent.core.remote.run import (
     build_gsim_script,
     input_fingerprint,
     run_gsim,
+    run_gsim_receipt,
     split_fingerprints,
 )
 from ucagent.core.remote.ssh import ExecResult, RemoteError
@@ -168,3 +169,46 @@ def test_split_fingerprints_track_rtl_and_dv_separately(tmp_path):
     assert second["rtl_fingerprint"] != first["rtl_fingerprint"]
     assert second["input_fingerprint"] != first["input_fingerprint"]
     assert second["dv_fingerprint"] == first["dv_fingerprint"]
+
+def test_run_gsim_receipt_archives_under_receipts_and_clears_old_files(tmp_path):
+    """Shared receipt semantics: default name by mode, {OUT}/receipts/<name>/ archive, stale files cleared."""
+    root = _project(tmp_path)
+    old = root / "ai-docs" / "receipts" / "smoke"
+    old.mkdir(parents=True, exist_ok=True)
+    (old / "result.json").write_text('{"stale": true}', encoding="utf-8")
+    (old / "keep.txt").write_text("keep", encoding="utf-8")
+
+    def runner(config, script, timeout):
+        if script == "date +%s":
+            return _ok("1000\n")
+        if "grievous.py" in script:
+            return _ok("out\nGSIM_RESULT_JSON=/home/nemo/sim/demo/hello_world/result.json\n")
+        if script.startswith('cat "/home/nemo/sim/demo/hello_world/result.json"'):
+            return _ok(json.dumps(RESULT))
+        if script.startswith('cat "/home/nemo/sim/demo/hello_world/grievous.log"'):
+            return _ok("PASS banner\n")
+        if script.startswith('cat "/home/nemo/sim/demo/hello_world/latest_sim.log"'):
+            return _ok("UVM Report Summary\n")
+        return ExecResult(script=script, exit_code=1, stdout="", stderr="not found", duration_s=0.01)
+
+    result = run_gsim_receipt("h", str(root), "/home/nemo/projects/demo", test="hello_world",
+                              load_bashrc=True, runner=runner)
+    assert result["ok"] is True
+    assert result["receipt_name"] == "smoke"
+    assert result["receipt_rel_path"] == "ai-docs/receipts/smoke/receipt.json"
+    archived = json.loads((root / "ai-docs/receipts/smoke/result.json").read_text(encoding="utf-8"))
+    assert archived["status"] == "pass"
+    assert (root / "ai-docs/receipts/smoke/receipt.json").is_file()
+    assert (root / "ai-docs/receipts/smoke/keep.txt").read_text(encoding="utf-8") == "keep"
+
+
+def test_run_gsim_receipt_rejects_unknown_name_and_save_false_skips_receipts(tmp_path):
+    root = _project(tmp_path)
+    try:
+        run_gsim_receipt("h", str(root), "/home/nemo/projects/demo", test="t", receipt_name="bad",
+                         runner=lambda *a: (_ for _ in ()).throw(AssertionError("runner must not be called")))
+    except ValueError as error:
+        assert "receipt_name must be one of" in str(error)
+    else:
+        raise AssertionError("expected ValueError for unknown receipt_name")
+    assert not (root / "ai-docs" / "receipts").exists()

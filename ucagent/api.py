@@ -41,6 +41,7 @@ _EXPORTS = {
     'to_mcp_tool': ('ucagent.core.tools.uctool', 'to_mcp_tool'),
     # Remote SSH execution API (Windows control plane -> shared Linux EDA host).
     'remote_run_gsim': ('ucagent.core.remote.run', 'run_gsim'),
+    'remote_run_gsim_receipt': ('ucagent.core.remote.run', 'run_gsim_receipt'),
     'remote_load_preferences': ('ucagent.core.remote.config', 'load_preferences'),
     'remote_input_fingerprint': ('ucagent.core.remote.run', 'input_fingerprint'),
 }
