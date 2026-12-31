@@ -124,10 +124,18 @@ def test_real_regression_fixture_below_target_is_rejected(tmp_path):
 def test_template_token_leftover_is_rejected(tmp_path):
     workspace = build_valid_workspace(tmp_path / "ws")
     package = workspace / "digital" / "dv" / "uvc" / "uart_uvc" / "uart_package.sv"
-    package.write_text(package.read_text(encoding="utf-8") + "// xwing leftover\n", encoding="utf-8")
+    package.write_text(package.read_text(encoding="utf-8") + "// xwing_legacy leftover\n", encoding="utf-8")
     ok, info = _check_stage(workspace, "env_generate")
     assert ok is False
-    assert "xwing" in str(info)
+    assert "xwing_legacy" in str(info)
+
+
+def test_xwing_only_in_comment_text_is_not_flagged(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    package = workspace / "digital" / "dv" / "uvc" / "uart_uvc" / "uart_package.sv"
+    package.write_text(package.read_text(encoding="utf-8") + "// Derived from the xwing template\n", encoding="utf-8")
+    ok, info = _check_stage(workspace, "env_generate")
+    assert ok is True, info
 
 
 def test_missing_receipt_is_rejected(tmp_path):

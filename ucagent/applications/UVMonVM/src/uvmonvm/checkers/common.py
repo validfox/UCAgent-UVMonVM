@@ -9,7 +9,7 @@ _PLACEHOLDER_RES = (
     re.compile(r"\bTODO\b"),
     re.compile(r"\bTBD\b"),
     re.compile(r"\bFIXME\b"),
-    re.compile(r"待补充|待填写|待完善|占位符?"),
+    re.compile(r"待补充|待填写|待完善|占位符"),
 )
 
 

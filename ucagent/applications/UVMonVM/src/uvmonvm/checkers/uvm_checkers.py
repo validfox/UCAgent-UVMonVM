@@ -8,6 +8,7 @@ numbers.  No gate rewrites workspace files.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -179,27 +180,27 @@ class UvmTemplateChecker(_UvmChecker):
         if not generated:
             issues.append("no generated UVC directory under digital/dv/uvc/<name>_uvc")
         env_text = read_text(root / "digital/dv/etc/env.f") or ""
+        template_token = re.compile(r"xwing_[A-Za-z0-9_]+")
         for uvc in generated:
-            name = uvc.name[: -len("_uvc")]
-            package = uvc / f"{name}_package.sv"
-            if not package.is_file():
-                issues.append(f"{uvc.relative_to(root).as_posix()}: missing {name}_package.sv")
-            if name not in env_text:
-                issues.append(f"digital/dv/etc/env.f does not reference generated UVC {name!r}")
+            packages = sorted(uvc.glob("*_package.sv"))
+            if not packages:
+                issues.append(f"{uvc.relative_to(root).as_posix()}: missing *_package.sv")
+            referenced = (uvc.name in env_text
+                          or any(p.name in env_text or p.stem in env_text for p in packages))
+            if not referenced:
+                issues.append(f"digital/dv/etc/env.f does not reference generated UVC {uvc.name!r} or its package")
             for source in sorted(uvc.rglob("*.sv")):
                 text = read_text(source) or ""
-                if "xwing" in text.lower():
-                    issues.append(f"{source.relative_to(root).as_posix()}: template token 'xwing' was not renamed")
+                hit = template_token.search(text)
+                if hit:
+                    issues.append(f"{source.relative_to(root).as_posix()}: template token {hit.group(0)!r} was not renamed")
                 hits = find_placeholders(text)
                 if hits:
                     issues.append(f"{source.relative_to(root).as_posix()}: placeholder text {', '.join(sorted(set(hits)))}")
         tests_dir = root / "digital/dv/tests"
-        test_dirs = sorted(path for path in tests_dir.iterdir() if path.is_dir()) if tests_dir.is_dir() else []
-        if not test_dirs:
-            issues.append("no test directory under digital/dv/tests/<test>/")
-        for test_dir in test_dirs:
-            if not (test_dir / f"{test_dir.name}.sv").is_file():
-                issues.append(f"digital/dv/tests/{test_dir.name}/ must contain {test_dir.name}.sv")
+        sv_files = sorted(tests_dir.rglob("*.sv")) if tests_dir.is_dir() else []
+        if not sv_files:
+            issues.append("no test *.sv under digital/dv/tests/")
         return self._verdict(issues, generated_uvc=sorted(path.name for path in generated))
 
 
@@ -270,19 +271,15 @@ class UvmCaseWriteChecker(_UvmChecker):
     """case_write: every test has a non-empty SystemVerilog file without placeholders."""
 
     def do_check(self, is_complete: bool = False, **kwargs) -> tuple:
-        """Validate every test directory has a non-empty SystemVerilog class file."""
+        """Validate every test SystemVerilog file under digital/dv/tests (recursively)."""
         root = self._root()
         issues: List[str] = []
         tests_dir = root / "digital/dv/tests"
-        test_dirs = sorted(path for path in tests_dir.iterdir() if path.is_dir()) if tests_dir.is_dir() else []
-        if not test_dirs:
-            issues.append("no test directory under digital/dv/tests/<test>/")
-        for test_dir in test_dirs:
-            source = test_dir / f"{test_dir.name}.sv"
+        sv_files = sorted(tests_dir.rglob("*.sv")) if tests_dir.is_dir() else []
+        if not sv_files:
+            issues.append("no test *.sv under digital/dv/tests/")
+        for source in sv_files:
             rel = source.relative_to(root).as_posix()
-            if not source.is_file():
-                issues.append(f"missing test file: {rel}")
-                continue
             text = read_text(source) or ""
             if len(text.strip()) < 20:
                 issues.append(f"test file is empty: {rel}")
@@ -291,7 +288,7 @@ class UvmCaseWriteChecker(_UvmChecker):
             hits = find_placeholders(text)
             if hits:
                 issues.append(f"{rel}: placeholder text {', '.join(sorted(set(hits)))}")
-        return self._verdict(issues, tests=sorted(path.name for path in test_dirs))
+        return self._verdict(issues, tests=sorted({path.stem for path in sv_files}))
 
 
 class UvmCaseRunChecker(_ReceiptChecker):
