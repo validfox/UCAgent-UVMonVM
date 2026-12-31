@@ -84,14 +84,9 @@ nav:
               - 批处理执行: content/04_case/02_batchrun.md
       - 03 应用与工作流:
           - 按任务选择应用: content/04_case/applications.md
-          - Formal 形式化验证: content/04_case/formal.md
-          - RTL2Spec 文档生成: content/04_case/00_rtl2spec.md
-          - DesignWithPPA 设计与优化: content/04_case/design_with_ppa.md
-          - ACT4 架构测试: content/04_case/act4.md
       - 04 部署与运维:
           - 启动 Master 与创建任务: content/01_start/04_master_mode.md
           - Web Master 使用指南: content/02_usage/07_web_master.md
-          - Docker Swarm 部署: content/02_usage/11_docker_swarm.md
       - 05 命令与工具:
           - 命令行参数: content/02_usage/03_option.md
           - 工具列表: content/03_develop/06_tool_list.md
@@ -228,13 +223,9 @@ plugins:
             使用 VCS: Using VCS
             波形工具与查看器: Waveform Tools and Viewers
             参数与阶段速查: Options and Stages
-            Formal 形式化验证: Formal Verification
-            DesignWithPPA 设计与优化: DesignWithPPA Design and Optimization
-            ACT4 架构测试: ACT4 Architecture Tests
             04 部署与运维: 04 Deployment and Operations
             启动 Master 与创建任务: Start Master and Create Tasks
             Web Master 使用指南: Web Master Guide
-            Docker Swarm 部署: Docker Swarm Deployment
             技能 Skill: Skills
             Xpra 图形应用: Graphical Applications with Xpra
             05 命令与工具: 05 Commands and Tools
@@ -257,7 +248,6 @@ plugins:
             检查器: Checkers
             两阶段示例：生成项目文档: Two Stages for Project Documentation
             应用与插件开发: Application and Plugin Development
-            RTL2Spec 文档生成: RTL2Spec Documentation Generation
             多实例并发执行: Concurrent Instances
             批处理执行: Batch Execution
             快速启动: Quick Start
