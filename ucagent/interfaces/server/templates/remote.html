@@ -125,6 +125,7 @@ pre{margin:0;padding:10px;border-radius:10px;background:var(--surface2);overflow
       <label style="flex-direction:row;display:flex;align-items:center;gap:6px;color:var(--text)"><input type="checkbox" id="runWave" checked style="width:14px;height:14px"> -w（FSDB 波形）</label>
       <label style="flex-direction:row;display:flex;align-items:center;gap:6px;color:var(--text)"><input type="checkbox" id="runClean" style="width:14px;height:14px"> -c（清理旧仿真目录）</label>
       <button type="button" id="runSingleBtn" class="primary">运行单测</button>
+      <span id="runSingleStatus" class="status" aria-live="polite"></span>
     </div>
     <div class="fields">
       <label>回归列表 regr_list（dv/regr 下文件名）<input id="runRegrList" placeholder="ai.lst" value="ai.lst"></label>
@@ -133,7 +134,7 @@ pre{margin:0;padding:10px;border-radius:10px;background:var(--surface2);overflow
     <div class="row">
       <label style="flex-direction:row;display:flex;align-items:center;gap:6px;color:var(--text)"><input type="checkbox" id="runCov" checked style="width:14px;height:14px"> -cov -cm（覆盖率）</label>
       <button type="button" id="runRegrBtn" class="primary">运行回归</button>
-      <span id="runStatus" class="status" aria-live="polite"></span>
+      <span id="runRegrStatus" class="status" aria-live="polite"></span>
     </div>
     <pre id="runOut" hidden></pre>
   </section>
@@ -307,7 +308,7 @@ async function runGsim(mode) {
   const body = {
     host: composeHost(), windows_path: $('winPath').value, linux_path: $('linuxPath').value,
     load_bashrc: $('loadBashrc').checked, mode,
-    block: $('runBlock').value.trim(), timeout: Number($('runTimeout').value) || 600
+    block: $('runBlock').value.trim(), timeout: Number($('runTimeout').value) || 1200
   };
   if (mode === 'single') {
     body.test = $('runTest').value.trim() || $('runTest').placeholder || '';
@@ -319,23 +320,40 @@ async function runGsim(mode) {
     body.group = $('runGroup').value.trim() || 'default';
     body.cov = $('runCov').checked;
   }
-  const status = $('runStatus');
+  const status = mode === 'single' ? $('runSingleStatus') : $('runRegrStatus');
+  const otherStatus = mode === 'single' ? $('runRegrStatus') : $('runSingleStatus');
   const out = $('runOut');
-  out.hidden = false;
-  out.textContent = '正在运行 gsim（' + mode + '）… 可能需要数十秒到数分钟，请稍候';
-  status.textContent = '运行中…';
+  const started = Date.now();
+  const label = mode === 'single' ? '单测运行中…' : '回归运行中…';
+  otherStatus.textContent = '';
+  otherStatus.className = 'status';
   status.className = 'status';
+  status.textContent = label + ' 已用 0s';
+  out.hidden = false;
+  out.textContent = label + ' 可能需要数十秒到数分钟（超时上限 ' + body.timeout + 's），请稍候';
   $('runSingleBtn').disabled = true;
   $('runRegrBtn').disabled = true;
+  const timer = setInterval(() => {
+    status.textContent = label + ' 已用 ' + Math.floor((Date.now() - started) / 1000) + 's';
+  }, 1000);
   try {
     const res = await api('/api/remote/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    clearInterval(timer);
     const d = res.data;
     const issues = (d.review && d.review.issues) || [d.error || 'unknown error'];
-    status.textContent = d.ok ? '运行完成，结果校验通过' : ('运行结束但结果有异常：' + issues.join('；'));
-    status.className = 'status ' + (d.ok ? 'ok' : 'err');
+    let summary;
+    if (d.timed_out) {
+      summary = '运行超时（' + d.duration_s + 's）：远端 gsim 可能仍在运行；稍后可点下方“读取并校验”（留空=自动找最新）查看结果';
+    } else if (d.ok) {
+      summary = '完成，结果校验通过（用时 ' + d.duration_s + 's）';
+    } else {
+      summary = '运行结束但结果有异常：' + issues.join('；');
+    }
+    status.textContent = summary;
+    status.className = 'status ' + (d.ok && !d.timed_out ? 'ok' : 'err');
     const head = [
-      'ok: ' + d.ok,
-      'exit_code: ' + d.exit_code + '   duration_s: ' + d.duration_s + (d.timed_out ? '   (TIMED OUT)' : ''),
+      'ok: ' + d.ok + (d.timed_out ? '   (TIMED OUT)' : ''),
+      'exit_code: ' + d.exit_code + '   duration_s: ' + d.duration_s,
       'result: ' + (d.result_path || ''),
       'archive: ' + (d.archive_dir || '') + (d.archive_error ? '   archive_error: ' + d.archive_error : ''),
       'receipt: ' + (d.receipt_path || '')
@@ -346,10 +364,12 @@ async function runGsim(mode) {
       if (d.stderr_tail) out.textContent += '\n--- stderr ---\n' + d.stderr_tail;
     }
   } catch (error) {
-    status.textContent = '运行失败';
+    clearInterval(timer);
+    status.textContent = '运行失败：' + error.message;
     status.className = 'status err';
     out.textContent = '运行失败：' + error.message;
   } finally {
+    clearInterval(timer);
     $('runSingleBtn').disabled = false;
     $('runRegrBtn').disabled = false;
   }
