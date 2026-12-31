@@ -10,8 +10,12 @@ import os
 import random
 import time
 
-from langfuse import Langfuse
-from langfuse.langchain import CallbackHandler
+try:  # optional observability dependency (pip install "UCAgent[observability]")
+    from langfuse import Langfuse
+    from langfuse.langchain import CallbackHandler
+except ImportError:  # pragma: no cover - langfuse is an optional extra
+    Langfuse = None
+    CallbackHandler = None
 
 import ucagent.core.tools
 import ucagent.util.functions as fc
@@ -428,7 +432,9 @@ def assemble_backend(agent, options):
     if options._run_backend_startup:
         for startup_config in startup_configs:
             run_backend_startup(agent.workspace, startup_config)
-    agent.langfuse_enable = langfuse_cfg.get_value('enable', False) is True and trace_models
+    agent.langfuse_enable = langfuse_cfg.get_value('enable', False) is True and trace_models and Langfuse is not None
+    if langfuse_cfg.get_value('enable', False) is True and Langfuse is None:
+        warning('langfuse.enable is true but the optional langfuse package is not installed; tracing disabled.')
     if agent.langfuse_enable:
         public_key = langfuse_cfg.get_value('public_key', '')
         secret_key = langfuse_cfg.get_value('secret_key', '')

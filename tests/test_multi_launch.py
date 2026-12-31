@@ -290,7 +290,7 @@ def test_global_discovers_uvmonvm_and_explicit_workflow_alternatives_without_act
     """The default Global catalog keeps alternative workflows without loading business tools."""
     launch = request(tmp_path, "--agent-mode", "multi")
     prepared, _, _ = prepare_launch(launch)
-    assert {"uvmonvm:uvm-ut", "formal:formal"} <= prepared.global_catalog.entries.keys()
+    assert "uvmonvm:uvm-ut" in prepared.global_catalog.entries.keys()
     assert not prepared.plugins and not prepared.guide_doc_paths and not prepared.skill_paths
     assert prepared.cfg.get_value("stage") == []
 
@@ -307,10 +307,10 @@ def test_broken_discovered_plugin_does_not_block_other_workflows(tmp_path):
 
 
 def test_whitelist_is_explicit_policy_not_a_discovery_default(tmp_path):
-    """Operators can restrict a general catalog to Formal without activating it on Global."""
-    launch = request(tmp_path, "--agent-mode", "multi", config={'multi': {'global': {'policy': {'allowed_workflows': ['formal:formal']}}}})
+    """Operators can restrict the general catalog to one explicit workflow without activating it on Global."""
+    launch = request(tmp_path, "--agent-mode", "multi", config={'multi': {'global': {'policy': {'allowed_workflows': ['uvmonvm:uvm-ut']}}}})
     prepared, _, _ = prepare_launch(launch)
-    assert set(prepared.global_catalog.entries) == {"formal:formal"}
+    assert set(prepared.global_catalog.entries) == {"uvmonvm:uvm-ut"}
     assert not prepared.plugins
 
 

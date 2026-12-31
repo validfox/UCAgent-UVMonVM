@@ -133,11 +133,8 @@ launch:
   cluster:
     image: "ghcr.nju.edu.cn/xs-mlvp/ucagent:latest" # container image used by docker, docker_swarm, and k8s launch modes
     container_command: "ucagent"                    # command inside the image; local python/cli prefix is replaced with this command
-    master_ip:                                      # master address used by launched tasks for each launch mode
+    master_ip:                                      # master address used by launched tasks (launch_mode is process-only)
       - process: "127.0.0.1"
-      - docker: "host.docker.internal"
-      - docker_swarm: "ucagent_master"
-      - k8s: "ucagent_master"
     docker_network: "ucagent_net"
     docker_extra_args: ["--rm"]
     swarm_extra_args: []

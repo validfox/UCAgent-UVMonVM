@@ -1,6 +1,7 @@
 """REST, HTML5 assets and WebSocket routes under the single /api/xpra prefix."""
 
 from pathlib import Path
+import os
 import posixpath
 from typing import Literal
 from urllib.parse import quote, unquote, urlsplit
@@ -84,6 +85,9 @@ class _XpraRoute(APIRoute):
 
 def register_xpra_routes(app, server, *, allow_waveform=True):
     """Attach feature routes, resolving the current manager after server restarts."""
+    if os.name == "nt":
+        # Windows: Xpra/Verdi/UVD desktop viewers are POSIX-only; hide the /api/xpra entry.
+        return
     router = APIRouter(prefix="/api/xpra", tags=["Xpra"], route_class=_XpraRoute)
     templates = Path(__file__).resolve().parents[1] / "templates"
     browser_access = XpraBrowserAccess(server.password)

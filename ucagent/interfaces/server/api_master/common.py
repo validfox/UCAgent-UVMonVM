@@ -43,14 +43,14 @@ _TEXT_EXTS = {
 }
 _LAUNCH_CLEANUP_INTERVAL_SECONDS = 30
 _PROXY_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"]
-_LAUNCH_MODES = ("process", "docker", "docker_swarm", "k8s")
+_LAUNCH_MODES = ("process",)
 _LAUNCH_MODE_LABELS = {
     "process": "Process",
     "docker": "Docker",
     "docker_swarm": "Docker Swarm",
     "k8s": "Kubernetes",
 }
-_CONTAINER_LAUNCH_MODES = {"docker", "docker_swarm", "k8s"}
+_CONTAINER_LAUNCH_MODES = set()
 
 _MASTER_SOURCE_CONTAINER_PATH = "/UCAgent"
 _K8S_JOB_STATUS_JSONPATH = "{.status.active} {.status.succeeded} {.status.failed}"
@@ -417,12 +417,7 @@ def _normalize_cluster_master_ip_config(value: Any) -> Any:
     env_host = str(os.environ.get("UCAGENT_LAUNCH_MASTER_IP") or "").strip()
     if env_host:
         return env_host
-    default_hosts = {
-        "process": "127.0.0.1",
-        "docker": "host.docker.internal",
-        "docker_swarm": "ucagent_master",
-        "k8s": "ucagent_master",
-    }
+    default_hosts = {"process": "127.0.0.1"}
     if isinstance(value, (dict, list)):
         hosts = dict(default_hosts)
         for item in value if isinstance(value, list) else [value]:

@@ -1,5 +1,5 @@
 # Interactive: ucagent ./workspace --config docs/examples/multi-agent.yaml
-# Direct task: ucagent toffee-ut ./workspace Adder --config docs/examples/multi-agent.yaml
+# Direct task: ucagent uvmonvm ./workspace Adder --config docs/examples/multi-agent.yaml
 # Configure model credentials separately.
 runtime_options: {agent_mode: multi}
 common:
@@ -8,7 +8,7 @@ common:
 multi:
   global:
     policy:
-      allowed_workflows: [toffee-ut:ut]
+      allowed_workflows: [uvmonvm:uvm-ut]
     launch_profiles:
       standard:
         super:

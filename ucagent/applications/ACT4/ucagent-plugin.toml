@@ -1,4 +1,0 @@
-schema_version = 1
-name = "act4"
-entry = "ucagent_act4.plugin:get_plugin"
-python_path = "src"
