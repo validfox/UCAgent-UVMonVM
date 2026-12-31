@@ -2083,4 +2083,6 @@ class RoutesMixin:
 
         from ucagent.interfaces.server.api_cmd.master_proxy import register_master_xpra_routes
         register_master_xpra_routes(app, self, xpra_browser_access)
+        from ucagent.interfaces.server.api_master.remote_routes import register_remote_routes
+        register_remote_routes(app, self, _check_password)
         return app

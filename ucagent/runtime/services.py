@@ -52,7 +52,7 @@ def start_http_listeners(owner, *, timeout=10, name="http", lifespan="auto"):
                 bound.listen(socket.SOMAXCONN)
                 owner.port = bound.getsockname()[1]
                 listeners.append(("tcp", bound))
-            if owner.sock:
+            if owner.sock and hasattr(socket, "AF_UNIX"):
                 bound = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
                 owner._listener_sockets.append(bound)
                 # Auto-generated endpoints may move; explicit paths must fail without

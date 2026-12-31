@@ -716,7 +716,7 @@ def get_args(argv=None) -> argparse.Namespace:
     selector.add_argument("arguments", nargs=argparse.REMAINDER)
     parsed, leading_options = selector.parse_known_args(arguments)
     name, *remaining = parsed.arguments or [""]
-    if not leading_options and name in {"attach", "prepare-workspace", "clean-workspace"}:
+    if not leading_options and name in {"attach", "prepare-workspace", "clean-workspace", "remote"}:
         from .attach import add_attach_arguments
         from .workspace_preparation import add_preparation_arguments
 
@@ -726,6 +726,17 @@ def get_args(argv=None) -> argparse.Namespace:
         add_preparation_arguments(subparsers.add_parser("prepare-workspace", description="Prepare a workspace for a workflow", allow_abbrev=False))
         clean = subparsers.add_parser("clean-workspace", description="Delete one stopped workspace, including its inputs and history", allow_abbrev=False)
         clean.add_argument("--workspace", default="workspace", help="Workspace directory to delete (default: ./workspace)")
+        if name == "remote":
+            remote = subparsers.add_parser("remote", description="Remote SFTP/SSH preflight for the shared Linux VM project", allow_abbrev=False)
+            remote_sub = remote.add_subparsers(dest="remote_command", required=True)
+            check = remote_sub.add_parser("check", description="Read project.cshrc and verify SSH/tcsh/python3/gsim on the VM", allow_abbrev=False)
+            check.add_argument("--host", default="", help="SSH target, e.g. felix@192.168.49.128 (default: saved preference)")
+            check.add_argument("--windows-path", default="", help="Windows project directory (default: saved preference)")
+            check.add_argument("--linux-path", default="", help="Linux path of the same shared project on the VM")
+            check.add_argument("--timeout", type=float, default=30.0, help="Per-command SSH timeout in seconds")
+            check.add_argument("--load-bashrc", action="store_true", help="Run interactive bash (~/.bashrc) before tcsh to inherit EDA env vars")
+            check.add_argument("--save", action="store_true", help="Save host/paths to ~/.ucagent/remote.json")
+            check.add_argument("--json", action="store_true", help="Print machine-readable JSON")
         args = commands.parse_args(arguments)
         if args.subcommand == "attach" and args.sub and not args.agent:
             commands.error("--sub requires --agent")

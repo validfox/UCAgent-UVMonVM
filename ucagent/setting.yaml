@@ -98,6 +98,16 @@ master_api:
       - ".gitignore"
       - ".git/"
 
+# Remote SSH preflight (Windows control plane -> shared Linux VM). Pilot (P1):
+# host is the passwordless SSH target; shell is the remote login shell (tcsh).
+# windows_path / linux_path are chosen on the Web "Remote" page.
+remote:
+  enabled: false
+  host: "felix@192.168.49.128"
+  shell: "tcsh"
+  connect_timeout: 15
+  ssh_options: ["BatchMode=yes", "StrictHostKeyChecking=accept-new"]
+
 launch:
   file_browser_roots: []              # additional DUT browse roots alongside UCAgent/examples
   default_args:

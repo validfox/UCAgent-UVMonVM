@@ -97,7 +97,12 @@ class MasterApiServer(
 
         self._auto_sock = sock is None
         if sock is None:
-            sock = f"/tmp/ucagent_master_{port}.sock" if port else f"/tmp/ucagent_master_{os.getpid()}_{id(self):x}.sock"
+            # Windows has no AF_UNIX domain sockets (or /tmp): rely on the TCP listener only.
+            import socket as _socket
+            if hasattr(_socket, "AF_UNIX"):
+                sock = f"/tmp/ucagent_master_{port}.sock" if port else f"/tmp/ucagent_master_{os.getpid()}_{id(self):x}.sock"
+            else:
+                sock = None
         elif sock == "":
             sock = None
         if not tcp and not sock:

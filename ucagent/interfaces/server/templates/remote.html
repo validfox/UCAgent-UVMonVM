@@ -1,0 +1,381 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Remote 试点 · UCAgent</title>
+<link rel="icon" type="image/svg+xml" href="/static/share/ucagent-favicon.svg">
+<link rel="stylesheet" href="/static/share/ucagent-shell.css">
+<style>
+[hidden]{display:none!important}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,sans-serif}
+header{display:flex;align-items:center;gap:16px;padding:14px 24px;background:var(--surface);border-bottom:1px solid var(--border)}
+header .spacer{flex:1}
+main{max-width:1100px;margin:0 auto;padding:22px 24px 30px;display:grid;gap:18px}
+.section{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:18px;display:grid;gap:14px}
+.section h2{margin:0;font-size:16px;font-weight:650}
+.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px}
+.fields .full{grid-column:1/-1}
+label{display:grid;gap:6px;color:var(--text-dim);font-size:12px;min-width:0}
+input{padding:8px 11px;border-radius:10px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font:inherit;width:100%}
+.row{display:flex;gap:8px;align-items:flex-end}
+.row input{flex:1}
+button,.button{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:8px 14px;border:1px solid var(--border);border-radius:10px;background:var(--surface2);color:var(--text);font:inherit;text-decoration:none;cursor:pointer;white-space:nowrap}
+button:hover,.button:hover{border-color:var(--accent);color:var(--accent)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button:disabled{opacity:.5;cursor:not-allowed}
+.status{font-size:13px;color:var(--text-dim);min-height:20px}
+.status.ok{color:var(--ok,#2e7d32)} .status.err{color:var(--err,#c62828)}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{border-bottom:1px solid var(--border);padding:6px 8px;text-align:left;vertical-align:top;word-break:break-all}
+th{color:var(--text-dim);font-weight:600}
+code,pre{font-family:ui-monospace,Consolas,monospace}
+pre{margin:0;padding:10px;border-radius:10px;background:var(--surface2);overflow:auto;max-height:420px;white-space:pre-wrap}
+.badge-ok{color:var(--ok,#2e7d32);font-weight:600}.badge-fail{color:var(--err,#c62828);font-weight:600}
+.muted{color:var(--text-dim);font-size:12px}
+</style>
+</head>
+<body>
+<header>
+  <strong class="uc-shell-brand"><span class="uc-shell-brand-mark">UC</span><span>Remote 试点（Windows → SSH → Linux VM）</span></strong>
+  <span class="spacer"></span>
+  <div class="uc-shell-actions">
+    <a class="button" href="/">Master</a>
+    <a class="button" href="/task/">Tasks</a>
+    <a class="button" href="/launch/">Launch</a>
+  </div>
+</header>
+<main>
+  <section class="section" aria-labelledby="path-title">
+    <h2 id="path-title">项目路径与远程目标</h2>
+    <div class="fields">
+      <label>虚拟机用户名（SSH user）
+        <input id="sshUser" placeholder="felix" autocomplete="off">
+      </label>
+      <label>虚拟机 IP / 主机名（SSH host）
+        <input id="sshHost" placeholder="192.168.49.128">
+      </label>
+      <label class="full">Windows 项目目录（任意路径；点按钮用文件夹对话框选择）
+        <div class="row">
+          <input id="winPath" placeholder="C:\Users\wufei\Documents\ai-rules-0\projects\mcuplus">
+          <button type="button" id="pickBtn">选择 Windows 项目目录…</button>
+        </div>
+      </label>
+      <label class="full">项目共享到 VM 上的 Linux 路径（例如 /home/felix/projects/mcuplus 或 ~/projects/mcuplus）
+        <input id="linuxPath" placeholder="/home/felix/projects/mcuplus">
+      </label>
+      <label class="full" style="display:flex;align-items:center;gap:8px;color:var(--text)">
+        <input type="checkbox" id="loadBashrc" style="width:14px;height:14px;margin:0;accent-color:var(--accent)">
+        先加载 ~/.bashrc（虚拟机默认 bash、EDA 环境变量配在 .bashrc 时勾选：bash -ic → exec tcsh）
+      </label>
+    </div>
+    <div class="row">
+      <button type="button" id="saveBtn">保存配置</button>
+      <button type="button" id="checkBtn" class="primary">预检（读 project.cshrc + SSH/tcsh/gsim）</button>
+      <span id="status" class="status" aria-live="polite"></span>
+    </div>
+    <div class="muted">配置保存在本机 <code>~/.ucagent/remote.json</code>；预检只读、不改项目文件。</div>
+  </section>
+
+  <section class="section" id="sshHelp" aria-labelledby="ssh-help-title">
+    <h2 id="ssh-help-title">免密登录配置指引（SSH 未配置时看这里）</h2>
+    <div class="muted">预检若在 <code>ssh</code> 一步失败（例如 Permission denied (publickey) / 超时），在 Windows PowerShell 里做一次下面三步即可：</div>
+    <ol>
+      <li>生成密钥（已有 <code>%USERPROFILE%\.ssh\id_ed25519</code> 可跳过）：
+        <pre id="cmdKeygen">ssh-keygen -t ed25519 -f "$env:USERPROFILE\.ssh\id_ed25519" -N '""'</pre>
+      </li>
+      <li>把公钥装到虚拟机的 <code>~/.ssh/authorized_keys</code>（这一步会提示输入一次虚拟机密码）：
+        <pre id="cmdCopy">type $env:USERPROFILE\.ssh\id_ed25519.pub | ssh felix@192.168.49.128 "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"</pre>
+      </li>
+      <li>验证免密（应直接返回而不问密码）：
+        <pre id="cmdVerify">ssh -o BatchMode=yes felix@192.168.49.128 true</pre>
+      </li>
+    </ol>
+    <div class="muted">如果 ssh 客户端不可用：Windows 10/11 可在「可选功能」里安装 OpenSSH Client。提示：虚拟机默认 shell 不必是 tcsh；预检会用 <code>tcsh -c ...</code> 显式调用，只要 VM 装有 tcsh 即可（没有请 <code>yum install -y tcsh</code>）。</div>
+  </section>
+
+  <section class="section" aria-labelledby="env-title">
+    <h2 id="env-title">project.cshrc 环境变量（本地读取，不执行）</h2>
+    <table>
+      <thead><tr><th style="width:180px">变量</th><th>值</th></tr></thead>
+      <tbody id="envBody"><tr><td colspan="2" class="muted">尚未读取</td></tr></tbody>
+    </table>
+    <div id="aliasBox" class="muted"></div>
+  </section>
+
+  <section class="section" aria-labelledby="check-title">
+    <h2 id="check-title">远端预检结果</h2>
+    <table>
+      <thead><tr><th style="width:200px">检查项</th><th style="width:70px">结果</th><th>详情</th></tr></thead>
+      <tbody id="checkBody"><tr><td colspan="3" class="muted">尚未预检</td></tr></tbody>
+    </table>
+    <div id="remoteEnvBox" class="muted"></div>
+  </section>
+
+  <section class="section" aria-labelledby="run-title">
+    <h2 id="run-title">运行 gsim 并归档回执（W3）</h2>
+    <div class="muted">单测 <code>python3 $DV_ROOT/script/grievous.py -t &lt;test&gt; [-b &lt;block&gt;] [-w] [-s seed] [-c]</code>；回归 <code>-r &lt;list&gt; -g &lt;group&gt; [-cov -cm] [-b &lt;block&gt;]</code>。结果归档到 <code>&lt;项目&gt;\ai-docs\remote-runs\&lt;run_id&gt;\</code>（result.json、grievous.log、latest_sim.log、dashboard.html、receipt.json）。</div>
+    <div class="fields">
+      <label>单测名 test<input id="runTest" placeholder="hello_world" value="hello_world"></label>
+      <label>模块名 block（顶层留空）<input id="runBlock" placeholder=""></label>
+      <label>seed（可空）<input id="runSeed" placeholder=""></label>
+      <label>超时秒（回归 + URG 合并可能耗时数分钟，建议 ≥900）<input id="runTimeout" value="1200"></label>
+    </div>
+    <div class="row">
+      <label style="flex-direction:row;display:flex;align-items:center;gap:6px;color:var(--text)"><input type="checkbox" id="runWave" checked style="width:14px;height:14px"> -w（FSDB 波形）</label>
+      <label style="flex-direction:row;display:flex;align-items:center;gap:6px;color:var(--text)"><input type="checkbox" id="runClean" style="width:14px;height:14px"> -c（清理旧仿真目录）</label>
+      <button type="button" id="runSingleBtn" class="primary">运行单测</button>
+    </div>
+    <div class="fields">
+      <label>回归列表 regr_list（dv/regr 下文件名）<input id="runRegrList" placeholder="ai.lst" value="ai.lst"></label>
+      <label>group（必须与 regr 列表里的分组名一致，如 ai.lst 的是 A；不匹配时 gsim 不会产生回归目录）<input id="runGroup" value="default"></label>
+    </div>
+    <div class="row">
+      <label style="flex-direction:row;display:flex;align-items:center;gap:6px;color:var(--text)"><input type="checkbox" id="runCov" checked style="width:14px;height:14px"> -cov -cm（覆盖率）</label>
+      <button type="button" id="runRegrBtn" class="primary">运行回归</button>
+      <span id="runStatus" class="status" aria-live="polite"></span>
+    </div>
+    <pre id="runOut" hidden></pre>
+  </section>
+
+  <section class="section" aria-labelledby="result-title">
+    <h2 id="result-title">读取并校验 gsim result.json（VM 上）</h2>
+    <div class="row">
+      <input id="resultPath" placeholder="留空＝自动在 VM 的 $SIM_ROOT 下查找最新 result.json；或填 /home/felix/sim/mcuplus/.../result.json">
+      <button type="button" id="readResultBtn">读取并校验</button>
+    </div>
+    <div class="muted">留空时点按钮会自动在 VM 的 <code>$SIM_ROOT</code> 下找最新的 <code>result.json</code>（需要先保存 Linux 路径）；也可以直接填完整路径。</div>
+    <pre id="resultOut" hidden></pre>
+  </section>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+
+function composeHost() {
+  const user = $('sshUser').value.trim();
+  const host = $('sshHost').value.trim();
+  if (!host) return user;
+  if (host.includes('@')) return host;
+  return user ? user + '@' + host : host;
+}
+
+function splitHost(value) {
+  const text = (value || '').trim();
+  const index = text.lastIndexOf('@');
+  if (index > 0) { $('sshUser').value = text.slice(0, index); $('sshHost').value = text.slice(index + 1); }
+  else if (text) { $('sshHost').value = text; }
+}
+
+function updateSshCommands() {
+  const target = composeHost() || 'felix@192.168.49.128';
+  $('cmdCopy').textContent = 'type $env:USERPROFILE\\.ssh\\id_ed25519.pub | ssh ' + target +
+    ' "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"';
+  $('cmdVerify').textContent = 'ssh -o BatchMode=yes ' + target + ' true';
+}
+$('sshUser').addEventListener('input', updateSshCommands);
+$('sshHost').addEventListener('input', updateSshCommands);
+
+async function api(path, options = {}) {
+  const response = await fetch(path, options);
+  const data = await response.json();
+  if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail || data));
+  return data;
+}
+
+function setStatus(message, kind = '') {
+  $('status').textContent = message;
+  $('status').className = 'status ' + kind;
+}
+
+function fillEnv(project) {
+  const body = $('envBody');
+  body.replaceChildren();
+  const env = project && project.env ? project.env : {};
+  const keys = Object.keys(env);
+  if (!keys.length) {
+    const tr = document.createElement('tr');
+    const td = document.createElement('td'); td.colSpan = 2; td.className = 'muted';
+    td.textContent = project && project.missing_env ? ('缺少：' + project.missing_env.join(', ')) : '未读取到变量';
+    tr.append(td); body.append(tr);
+  } else {
+    for (const key of keys) {
+      const tr = document.createElement('tr');
+      const k = document.createElement('td'); k.textContent = key;
+      const v = document.createElement('td'); v.textContent = env[key];
+      tr.append(k, v); body.append(tr);
+    }
+  }
+  const aliases = project && project.aliases ? project.aliases : {};
+  $('aliasBox').textContent = Object.keys(aliases).length
+    ? 'alias：' + Object.entries(aliases).map(([k, v]) => `${k} = ${v}`).join(' ； ')
+    : '';
+}
+
+function renderChecks(result) {
+  const body = $('checkBody');
+  body.replaceChildren();
+  for (const check of (result.checks || [])) {
+    const tr = document.createElement('tr');
+    const name = document.createElement('td'); name.textContent = check.name;
+    const state = document.createElement('td');
+    const badge = document.createElement('span');
+    badge.className = check.ok ? 'badge-ok' : 'badge-fail';
+    badge.textContent = check.ok ? 'OK' : 'FAIL';
+    state.append(badge);
+    const detail = document.createElement('td'); detail.textContent = check.detail || '';
+    tr.append(name, state, detail); body.append(tr);
+  }
+  const remote = result.env_remote || {};
+  $('remoteEnvBox').textContent = Object.keys(remote).length
+    ? '远端 source 后环境：' + Object.entries(remote).map(([k, v]) => `${k}=${v}`).join(' ； ')
+    : '';
+}
+
+async function loadConfig() {
+  try {
+    const res = await api('/api/remote/config');
+    const data = res.data;
+    splitHost(data.preferences.host || '');
+    $('winPath').value = data.preferences.windows_path || '';
+    $('linuxPath').value = data.preferences.linux_path || '';
+    $('loadBashrc').checked = !!data.preferences.load_bashrc;
+    updateSshCommands();
+    if (data.project) fillEnv(data.project);
+    if (data.project_error) setStatus('project.cshrc 读取失败：' + data.project_error, 'err');
+  } catch (error) {
+    setStatus(error.message, 'err');
+  }
+}
+
+$('pickBtn').addEventListener('click', async () => {
+  setStatus('正在打开文件夹选择对话框…');
+  try {
+    const res = await api('/api/remote/pick-folder', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ initial: $('winPath').value || '' })
+    });
+    if (res.data.path) {
+      $('winPath').value = res.data.path;
+      setStatus('已选择目录：' + res.data.path, 'ok');
+    } else {
+      setStatus('未选择目录');
+    }
+  } catch (error) {
+    setStatus(error.message, 'err');
+  }
+});
+
+$('saveBtn').addEventListener('click', async () => {
+  setStatus('正在保存…');
+  try {
+    const res = await api('/api/remote/config', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ host: composeHost(), windows_path: $('winPath').value, linux_path: $('linuxPath').value, load_bashrc: $('loadBashrc').checked })
+    });
+    if (res.data.project) fillEnv(res.data.project);
+    setStatus(res.data.project_error ? '已保存，但 project.cshrc 读取失败：' + res.data.project_error : '已保存', res.data.project_error ? 'err' : 'ok');
+  } catch (error) {
+    setStatus(error.message, 'err');
+  }
+});
+
+$('checkBtn').addEventListener('click', async () => {
+  setStatus('正在预检（SSH → tcsh → project.cshrc → gsim）…');
+  $('checkBtn').disabled = true;
+  try {
+    const res = await api('/api/remote/check', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ host: composeHost(), windows_path: $('winPath').value, linux_path: $('linuxPath').value, load_bashrc: $('loadBashrc').checked, timeout: 30 })
+    });
+    renderChecks(res.data);
+    if ((res.data.checks || []).some(check => check.name === 'ssh' && !check.ok)) {
+      $('sshHelp').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+    if (res.data.env_local) {
+      fillEnv({ env: res.data.env_local, aliases: res.data.aliases || {}, missing_env: [] });
+    }
+    setStatus(res.data.ok ? '预检通过' : '预检未通过，请查看下方检查项', res.data.ok ? 'ok' : 'err');
+  } catch (error) {
+    setStatus(error.message, 'err');
+  } finally {
+    $('checkBtn').disabled = false;
+  }
+});
+
+async function runGsim(mode) {
+  const body = {
+    host: composeHost(), windows_path: $('winPath').value, linux_path: $('linuxPath').value,
+    load_bashrc: $('loadBashrc').checked, mode,
+    block: $('runBlock').value.trim(), timeout: Number($('runTimeout').value) || 600
+  };
+  if (mode === 'single') {
+    body.test = $('runTest').value.trim() || $('runTest').placeholder || '';
+    body.wave = $('runWave').checked;
+    body.clean = $('runClean').checked;
+    body.seed = $('runSeed').value.trim();
+  } else {
+    body.regr_list = $('runRegrList').value.trim() || $('runRegrList').placeholder || '';
+    body.group = $('runGroup').value.trim() || 'default';
+    body.cov = $('runCov').checked;
+  }
+  const status = $('runStatus');
+  const out = $('runOut');
+  out.hidden = false;
+  out.textContent = '正在运行 gsim（' + mode + '）… 可能需要数十秒到数分钟，请稍候';
+  status.textContent = '运行中…';
+  status.className = 'status';
+  $('runSingleBtn').disabled = true;
+  $('runRegrBtn').disabled = true;
+  try {
+    const res = await api('/api/remote/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const d = res.data;
+    const issues = (d.review && d.review.issues) || [d.error || 'unknown error'];
+    status.textContent = d.ok ? '运行完成，结果校验通过' : ('运行结束但结果有异常：' + issues.join('；'));
+    status.className = 'status ' + (d.ok ? 'ok' : 'err');
+    const head = [
+      'ok: ' + d.ok,
+      'exit_code: ' + d.exit_code + '   duration_s: ' + d.duration_s + (d.timed_out ? '   (TIMED OUT)' : ''),
+      'result: ' + (d.result_path || ''),
+      'archive: ' + (d.archive_dir || '') + (d.archive_error ? '   archive_error: ' + d.archive_error : ''),
+      'receipt: ' + (d.receipt_path || '')
+    ].join('\n');
+    out.textContent = head + '\n\n' + JSON.stringify(d.review, null, 2);
+    if (!d.ok && d.stdout_tail) {
+      out.textContent += '\n\n--- gsim stdout tail ---\n' + d.stdout_tail;
+      if (d.stderr_tail) out.textContent += '\n--- stderr ---\n' + d.stderr_tail;
+    }
+  } catch (error) {
+    status.textContent = '运行失败';
+    status.className = 'status err';
+    out.textContent = '运行失败：' + error.message;
+  } finally {
+    $('runSingleBtn').disabled = false;
+    $('runRegrBtn').disabled = false;
+  }
+}
+$('runSingleBtn').addEventListener('click', () => runGsim('single'));
+$('runRegrBtn').addEventListener('click', () => runGsim('regression'));
+
+$('readResultBtn').addEventListener('click', async () => {
+  const path = $('resultPath').value.trim();
+  $('resultOut').hidden = false;
+  $('resultOut').textContent = path ? '正在读取…' : '路径留空，正在 VM 的 $SIM_ROOT 下自动查找最新 result.json…';
+  try {
+    const res = await api('/api/remote/result', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ host: composeHost(), path, load_bashrc: $('loadBashrc').checked })
+    });
+    const head = 'result.json: ' + res.data.path + (res.data.auto_found ? '（自动查找最新）' : '') + '\n';
+    $('resultOut').textContent = head + JSON.stringify(res.data.review, null, 2);
+  } catch (error) {
+    $('resultOut').textContent = '读取失败：' + error.message;
+  }
+});
+
+loadConfig();
+</script>
+<script src="/static/share/ucagent-shell.js"></script>
+<script>window.UCAgentShell.init({actionsSelector:'.uc-shell-actions',metaUrl:'/api/ui-meta'});</script>
+</body>
+</html>

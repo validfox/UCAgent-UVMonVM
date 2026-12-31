@@ -35,6 +35,9 @@ def run(argv=None) -> bool | int | dict[str, Any] | None:
             return 1
         info(f"{'Removed workspace' if removed else 'Workspace already absent'}: {args.workspace}")
         return True
+    if subcommand == "remote":
+        from ucagent.interfaces.cli.remote import remote_main
+        return remote_main(args)
     if subcommand == "attach":
         from ucagent.interfaces.cli.attach import attach
         return attach(args.workspace, args.agent, args.sub, args.execution)

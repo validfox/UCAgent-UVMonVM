@@ -111,6 +111,18 @@ class Console:
         if not self.input.isatty() or os.name != "posix":
             self.output.write(prompt)
             self.output.flush()
+            if os.name != "posix":
+                if not self.input.isatty():
+                    return self.input.readline()
+                # Windows console handles are not selectable; poll with msvcrt instead.
+                import msvcrt
+                import time as _time
+                while self.host.snapshot()["instance"] in {"ready", "closing"}:
+                    self._flush_output()
+                    if msvcrt.kbhit():
+                        return self.input.readline()
+                    _time.sleep(0.1)
+                return ""
             while self.host.snapshot()["instance"] in {"ready", "closing"}:
                 self._flush_output()
                 if select.select([fd], [], [], 0.1)[0]:

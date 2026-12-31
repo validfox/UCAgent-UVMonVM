@@ -1,13 +1,44 @@
-"""Atomic JSON storage and process leases for single-writer runtime directories."""
+"""Atomic JSON storage and process leases for single-writer runtime directories.
+
+POSIX uses ``fcntl.flock`` on directory inodes (workspace gates) and lease
+files.  Windows has no ``fcntl``/``O_DIRECTORY``: it falls back to ``msvcrt``
+byte-range locks on a per-directory lock file under the temp directory and a
+lease lock on the lease file itself.
+"""
 from __future__ import annotations
 
 from contextlib import contextmanager
-import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
 import tempfile
 import time
+
+try:  # POSIX only
+    import fcntl
+except ImportError:  # pragma: no cover - exercised on Windows
+    fcntl = None
+
+try:  # Windows only
+    import msvcrt
+except ImportError:  # pragma: no cover - exercised on POSIX
+    msvcrt = None
+
+
+def _fsync_directory(directory):
+    """Best-effort directory fsync; unavailable on Windows."""
+    if fcntl is None:
+        return
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    try:
+        descriptor = os.open(directory, flags)
+    except OSError:
+        return
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
 
 
 def atomic_json(path, value, *, private=False):
@@ -22,16 +53,38 @@ def atomic_json(path, value, *, private=False):
             stream.flush()
             os.fsync(stream.fileno())
         if not private and path.exists():
-            os.chmod(temporary, path.stat().st_mode & 0o777)
+            try:
+                os.chmod(temporary, path.stat().st_mode & 0o777)
+            except OSError:  # pragma: no cover - Windows ACL restrictions
+                pass
         os.replace(temporary, path)
-        directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(directory)
-        finally:
-            os.close(directory)
+        _fsync_directory(path.parent)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
+
+
+def _windows_lock_file(directory: Path) -> Path:
+    """Per-directory lock file under the system temp directory (Windows fallback)."""
+    root = Path(tempfile.gettempdir()) / "ucagent_locks"
+    root.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha1(str(directory).lower().encode("utf-8")).hexdigest()
+    return root / f"{digest}.lock"
+
+
+def _acquire_msvcrt(stream, *, blocking: bool = False) -> None:
+    """Lock the first byte of ``stream``; raise BlockingIOError when already held."""
+    stream.seek(0)
+    mode = msvcrt.LK_LOCK if blocking else msvcrt.LK_NBLCK
+    msvcrt.locking(stream.fileno(), mode, 1)
+
+
+def _release_msvcrt(stream) -> None:
+    try:
+        stream.seek(0)
+        msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+    except OSError:
+        pass
 
 
 @contextmanager
@@ -43,6 +96,31 @@ def directory_scope(path, *, exclusive=False, create=True):
     deleted, without leaving lock files outside a project.
     """
     path = Path(path).resolve()
+    if fcntl is None:  # Windows fallback: exclusive gates via temp lock files; shared is a no-op
+        handles = []
+        try:
+            if exclusive:
+                for directory in (*reversed(path.parents), path):
+                    if create:
+                        directory.mkdir(exist_ok=True)
+                    lock_path = _windows_lock_file(directory)
+                    stream = open(lock_path, "a+b")
+                    handles.append(stream)
+                    try:
+                        _acquire_msvcrt(stream)
+                    except OSError as error:
+                        raise RuntimeError(
+                            f"Workspace is in use: {directory}; stop its controllers and tasks before cleaning or retry after cleanup"
+                        ) from error
+            elif create:
+                path.mkdir(exist_ok=True)
+            yield path
+        finally:
+            for stream in reversed(handles):
+                _release_msvcrt(stream)
+                stream.close()
+        return
+
     descriptors = []
     try:
         for directory in (*reversed(path.parents), path):
@@ -79,9 +157,12 @@ class DirectoryLease:
             deadline = time.monotonic() + timeout
             while True:
                 try:
-                    fcntl.flock(self.stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    if fcntl is not None:
+                        fcntl.flock(self.stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    else:  # Windows
+                        _acquire_msvcrt(self.stream)
                     break
-                except BlockingIOError as error:
+                except (BlockingIOError, OSError) as error:
                     if not timeout:
                         raise RuntimeError(f"Directory already has an active controller: {path.parent}") from error
                     if time.monotonic() >= deadline:
@@ -96,6 +177,9 @@ class DirectoryLease:
     def close(self):
         """Release the lease without unlinking an inode another process may be locking."""
         if not self.stream.closed:
-            fcntl.flock(self.stream, fcntl.LOCK_UN)
+            if fcntl is not None:
+                fcntl.flock(self.stream, fcntl.LOCK_UN)
+            else:  # Windows
+                _release_msvcrt(self.stream)
             self.stream.close()
             self._scope.__exit__(None, None, None)
