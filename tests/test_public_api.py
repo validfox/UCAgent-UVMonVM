@@ -93,6 +93,7 @@ def test_root_api_contains_only_declared_extension_types_and_metadata():
         "PluginLaunchContext", "PluginLaunchHooks",
         "PreparationOptions", "UCTool", "WorkspacePreparation", "load_runtime_config", "to_mcp_tool",
         "resolve_agent_config", "explain_agent_config", "prepare_new_task", "read_workspace_identity", "task_directory",
+        "remote_run_gsim", "remote_load_preferences", "remote_input_fingerprint",
         "__version__", "__author__", "__email__", "__description__", "banner", "SOURCE_TREE_RUNTIME",
     }
     assert set(ucagent.__all__) == expected

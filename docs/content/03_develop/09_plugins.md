@@ -49,7 +49,9 @@ plugin:
 
 根包公开以下接口：
 
-`AgentBackendBase`, `Argument`, `BaseReadWrite`, `BatchTask`, `BlankBackend`, `Checker`, `CommandRequirement`, `CommandSpec`, `Config`, `EmptyArgs`, `ManagerTool`, `OperationCancelled`, `OperationFailure`, `PLUGIN_API_VERSION`, `Plugin`, `PluginContext`, `PluginError`, `PluginLaunchContext`, `PluginLaunchHooks`, `PluginWorkflow`, `PreparationOptions`, `UCTool`, `VerifyAgent`, `WorkspacePreparation`, `load_runtime_config`, `prepare_new_task`, `read_workspace_identity`, `task_directory`, `resolve_agent_config`, `explain_agent_config`, `to_mcp_tool`。
+`AgentBackendBase`, `Argument`, `BaseReadWrite`, `BatchTask`, `BlankBackend`, `Checker`, `CommandRequirement`, `CommandSpec`, `Config`, `EmptyArgs`, `ManagerTool`, `OperationCancelled`, `OperationFailure`, `PLUGIN_API_VERSION`, `Plugin`, `PluginContext`, `PluginError`, `PluginLaunchContext`, `PluginLaunchHooks`, `PluginWorkflow`, `PreparationOptions`, `UCTool`, `VerifyAgent`, `WorkspacePreparation`, `load_runtime_config`, `prepare_new_task`, `read_workspace_identity`, `task_directory`, `resolve_agent_config`, `explain_agent_config`, `to_mcp_tool`, `remote_run_gsim`, `remote_load_preferences`, `remote_input_fingerprint`。
+
+远程执行接口（Windows 控制端经 SSH 在共享 Linux/EDA 机上跑 gsim 的插件公共 API）：`remote_run_gsim(host, windows_path, linux_path, *, mode="single", test="", regr_list="", group="", cov=False, ...)` 调用远端 gsim 并把回执归档到 `archive_root`；`remote_load_preferences()` 读取 Web `/remote/` 页保存的 `~/.ucagent/remote.json`；`remote_input_fingerprint(project_root)` 返回源码指纹。示例：`from ucagent import remote_run_gsim, remote_load_preferences`。
 
 应用专用启动器可调用一次 `prepare_new_task(workspace_root=..., source=..., dut=..., workflow_ref=..., workflow=...)` 准备编号 Single，保存返回的任务路径。续跑时用 `task_directory(root, task_id, dut_name, workflow, task_name=None)` 定位已创建的任务，通过 `read_workspace_identity(path)` 核对模式、DUT、工作流和准备状态。应用可用 `atomic_json(path, value)` 保存自己的绑定记录，用完 `DirectoryLease(lock_path)` 后须调用 `close()`。
 
@@ -826,3 +828,5 @@ UCAgent 启动时解析阶段配置和模板上下文、检查依赖并准备工
 上下文提供 `source`、全新 `workspace`、`dut_name`、校验后的 `options`、`progress(text)`、`check_cancelled()` 和 `run_command(argv, cwd=...)`。使用上下文的 `copy(source, destination)` 进行可取消复制；只写目标目录，在循环中检查取消，通过提供的 runner 执行命令。失败时抛出异常。准备只生成工作区；验证仍由原有 Check/Complete 把关。
 
 Global 在 Super profile 的超时和资源配额下异步执行准备。`make init_Adder` 通过 `--source` 和 `--prepare-only` 创建编号 Single 任务并调用准备钩子。实现示例见 ToffeeUT 的 `prepare_toffee_workspace` 和 Formal 的 `prepare_formal`。测试需覆盖成功、非法参数、来源边界、失败、取消和重试。运行行为见 [Global 指南](../02_usage/13_global_agent.md)。
+
+> AI生成
