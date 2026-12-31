@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=80", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ucagent-uvmonvm"
+version = "0.1.0"
+description = "UVM unit verification workflow (UVMonVM/gsim wrapper) for UCAgent"
+requires-python = ">=3.11"
+dependencies = [
+    "UCAgent>=2.6.0,<4.0.0",
+]
+
+[project.entry-points."ucagent.plugins"]
+uvmonvm = "uvmonvm.plugin:get_plugin"
+
+[tool.setuptools.packages.find]
+where = ["src"]

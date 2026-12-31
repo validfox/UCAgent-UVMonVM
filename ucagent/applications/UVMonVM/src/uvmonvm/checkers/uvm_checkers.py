@@ -1,0 +1,381 @@
+"""Deterministic stage gates for ``uvmonvm:uvm-ut``.
+
+Every number used by a gate comes from a gsim receipt (``result.json``) or the
+simulation log; LLM-written documents are only accepted when they exist, carry
+their required sections and (where a receipt exists) repeat the receipt's
+numbers.  No gate rewrites workspace files.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Dict, List
+
+from ucagent import Checker
+
+from ..wrapper.result import (
+    coverage_met,
+    coverage_percent,
+    read_sim_log,
+    review_receipt,
+    uvm_verdict,
+)
+from .common import check_doc, find_ids, find_placeholders, read_text
+
+DEFAULT_OUTPUT = "ai-docs"
+DEFAULT_TARGET = 100.0
+
+
+class _UvmChecker(Checker):
+    """Shared plumbing: workspace helpers and structured pass/fail diagnostics."""
+
+    def __init__(self, *, output_dir: str = DEFAULT_OUTPUT, cfg=None):
+        super().__init__()
+        self.output_dir = str(output_dir or DEFAULT_OUTPUT)
+        self.cfg = cfg
+
+    def _root(self) -> Path:
+        return Path(self.workspace).resolve()
+
+    def _doc(self, name: str) -> str:
+        return f"{self.output_dir}/{name}"
+
+    def _verdict(self, issues: List[str], **extra: Any) -> tuple:
+        payload: Dict[str, Any] = {"ok": not issues, "issues": issues}
+        payload.update(extra)
+        return (not issues), payload
+
+    def _review(self, rel: str, issues: List[str]) -> Dict[str, Any]:
+        """Load and structurally review one receipt; append its issues and return it."""
+        path = self._root() / rel
+        if not path.is_file():
+            issues.append(f"missing receipt: {rel}")
+            return {"ok": False, "issues": [], "warnings": [], "summary": {}, "data": {}}
+        review = review_receipt(path)
+        if not review.get("ok"):
+            issues.extend(f"{rel}: {item}" for item in review.get("issues", []))
+        return review
+
+
+class _ReceiptChecker(_UvmChecker):
+    """Checker bound to one gsim receipt under ``{OUT}/receipts/<name>/result.json``."""
+
+    receipt_name = ""
+
+    def __init__(self, receipt: str = "", *, output_dir: str = DEFAULT_OUTPUT, cfg=None):
+        super().__init__(output_dir=output_dir, cfg=cfg)
+        self.receipt = receipt or f"{self.output_dir}/receipts/{self.receipt_name}/result.json"
+
+
+class UvmPreflightChecker(_UvmChecker):
+    """preflight: project skeleton (project.cshrc / sim.setup / gsim / uvc/_template) + input inventory."""
+
+    REQUIRED_FILES = (
+        "digital/project.cshrc",
+        "digital/dv/sim.setup",
+        "digital/dv/script/grievous.py",
+    )
+
+    def do_check(self, is_complete: bool = False, **kwargs) -> tuple:
+        """Validate the project skeleton and the input inventory document."""
+        root = self._root()
+        issues: List[str] = []
+        for rel in self.REQUIRED_FILES:
+            if not (root / rel).is_file():
+                issues.append(f"missing project file: {rel}")
+        template = root / "digital/dv/uvc/_template"
+        if not template.is_dir():
+            issues.append("missing UVC template directory: digital/dv/uvc/_template")
+        elif not (template / "rename.csh").is_file():
+            issues.append("missing UVC template script: digital/dv/uvc/_template/rename.csh")
+        rc = root / "digital/project.cshrc"
+        if rc.is_file():
+            text = read_text(rc) or ""
+            for variable in ("PRJ_NAME", "DV_ROOT", "SIM_ROOT"):
+                if variable not in text:
+                    issues.append(f"digital/project.cshrc does not define {variable}")
+        issues.extend(check_doc(root, self._doc("inputs_inventory.md"), headings=("## 输入清单",)))
+        return self._verdict(issues)
+
+
+class UvmSpecChecker(_UvmChecker):
+    """spec_analysis: functional points (F-*) and risks in ``{OUT}/spec_analysis.md``."""
+
+    def do_check(self, is_complete: bool = False, **kwargs) -> tuple:
+        """Validate spec_analysis.md headings and its functional point ids."""
+        root = self._root()
+        doc = self._doc("spec_analysis.md")
+        issues = check_doc(root, doc, headings=("## 功能点", "## 风险"), min_chars=20)
+        text = read_text(root / doc) or ""
+        points = find_ids(text, "F")
+        if not points:
+            issues.append(f"{doc} must list at least one functional point id (e.g. F-1)")
+        return self._verdict(issues, functional_points=points)
+
+
+class UvmPlanChecker(_UvmChecker):
+    """verification_plan: test points (TP-*) and coverage targets (CG-*) cover every F-*."""
+
+    def do_check(self, is_complete: bool = False, **kwargs) -> tuple:
+        """Validate verification_plan.md ids and that every F-* is mapped."""
+        root = self._root()
+        doc = self._doc("verification_plan.md")
+        issues = check_doc(root, doc, headings=("## 测试点", "## 覆盖项"), min_chars=20)
+        text = read_text(root / doc) or ""
+        test_points = find_ids(text, "TP")
+        coverage_ids = find_ids(text, "CG")
+        if not test_points:
+            issues.append(f"{doc} must list at least one test point id (e.g. TP-1)")
+        if not coverage_ids:
+            issues.append(f"{doc} must list at least one coverage item id (e.g. CG-1)")
+        spec = read_text(root / self._doc("spec_analysis.md")) or ""
+        missing = [item for item in find_ids(spec, "F") if item not in text]
+        if missing:
+            issues.append("functional points not mapped in verification_plan: " + ", ".join(missing))
+        return self._verdict(issues, test_points=test_points, coverage_ids=coverage_ids)
+
+
+class UvmTemplateChecker(_UvmChecker):
+    """env_generate: generated UVC (renamed from ``_template``), env.f entry and test files."""
+
+    def do_check(self, is_complete: bool = False, **kwargs) -> tuple:
+        """Validate generated UVC files, env.f entry and test files."""
+        root = self._root()
+        issues: List[str] = []
+        uvc_root = root / "digital/dv/uvc"
+        if not (uvc_root / "_template").is_dir():
+            issues.append("missing UVC template directory: digital/dv/uvc/_template")
+        generated = sorted(path for path in uvc_root.glob("*_uvc") if path.is_dir()) if uvc_root.is_dir() else []
+        if not generated:
+            issues.append("no generated UVC directory under digital/dv/uvc/<name>_uvc")
+        env_text = read_text(root / "digital/dv/etc/env.f") or ""
+        for uvc in generated:
+            name = uvc.name[: -len("_uvc")]
+            package = uvc / f"{name}_package.sv"
+            if not package.is_file():
+                issues.append(f"{uvc.relative_to(root).as_posix()}: missing {name}_package.sv")
+            if name not in env_text:
+                issues.append(f"digital/dv/etc/env.f does not reference generated UVC {name!r}")
+            for source in sorted(uvc.rglob("*.sv")):
+                text = read_text(source) or ""
+                if "xwing" in text.lower():
+                    issues.append(f"{source.relative_to(root).as_posix()}: template token 'xwing' was not renamed")
+                hits = find_placeholders(text)
+                if hits:
+                    issues.append(f"{source.relative_to(root).as_posix()}: placeholder text {', '.join(sorted(set(hits)))}")
+        tests_dir = root / "digital/dv/tests"
+        test_dirs = sorted(path for path in tests_dir.iterdir() if path.is_dir()) if tests_dir.is_dir() else []
+        if not test_dirs:
+            issues.append("no test directory under digital/dv/tests/<test>/")
+        for test_dir in test_dirs:
+            if not (test_dir / f"{test_dir.name}.sv").is_file():
+                issues.append(f"digital/dv/tests/{test_dir.name}/ must contain {test_dir.name}.sv")
+        return self._verdict(issues, generated_uvc=sorted(path.name for path in generated))
+
+
+class UvmCompileChecker(_ReceiptChecker):
+    """compile: the compile receipt is structurally valid and ``compile_ok=true``."""
+
+    receipt_name = "compile"
+
+    def do_check(self, is_complete: bool = False, **kwargs) -> tuple:
+        """Validate the compile receipt is structurally valid with compile_ok=true."""
+        issues: List[str] = []
+        review = self._review(self.receipt, issues)
+        data = review.get("data") or {}
+        if data and data.get("compile_ok") is not True:
+            issues.append(f"{self.receipt}: compile_ok must be true")
+        return self._verdict(issues, receipt=self.receipt)
+
+
+class UvmSmokeChecker(_ReceiptChecker):
+    """smoke: single-test receipt passes the agreed verdict (status/compile/sim/UVM log)."""
+
+    receipt_name = "smoke"
+
+    def do_check(self, is_complete: bool = False, **kwargs) -> tuple:
+        """Validate the smoke receipt verdict (status, flags, UVM log counts)."""
+        issues: List[str] = []
+        review = self._review(self.receipt, issues)
+        data = review.get("data") or {}
+        verdict: Dict[str, Any] = {}
+        if data:
+            if data.get("kind") != "sim":
+                issues.append(f"{self.receipt}: smoke receipt must be kind=sim")
+            if data.get("status") != "pass":
+                issues.append(
+                    f"{self.receipt}: status must be 'pass' (warn/error do not pass), got {data.get('status')!r}"
+                )
+            if data.get("compile_ok") is not True:
+                issues.append(f"{self.receipt}: compile_ok must be true")
+            if data.get("sim_done") is not True:
+                issues.append(f"{self.receipt}: sim_done must be true")
+            log_text = read_sim_log(self._root() / self.receipt, data)
+            verdict = uvm_verdict(data, log_text)
+            if verdict.get("uvm_error") != 0:
+                issues.append(f"{self.receipt}: UVM_ERROR must be 0 (got {verdict.get('uvm_error')!r}, source={verdict.get('source')})")
+            if verdict.get("uvm_fatal") != 0:
+                issues.append(f"{self.receipt}: UVM_FATAL must be 0 (got {verdict.get('uvm_fatal')!r}, source={verdict.get('source')})")
+            if not verdict.get("test_done"):
+                issues.append(f"{self.receipt}: simulation log has no test_done marker")
+        return self._verdict(issues, receipt=self.receipt, uvm=verdict)
+
+
+class UvmCasePlanChecker(_UvmChecker):
+    """case_plan: the case list (TC-*) exists in ``{OUT}/test_plan.md``."""
+
+    def do_check(self, is_complete: bool = False, **kwargs) -> tuple:
+        """Validate the case list document and its case ids."""
+        root = self._root()
+        doc = self._doc("test_plan.md")
+        issues = check_doc(root, doc, headings=("## 用例清单",), min_chars=20)
+        text = read_text(root / doc) or ""
+        cases = find_ids(text, "TC")
+        if not cases:
+            issues.append(f"{doc} must list at least one case id (e.g. TC-1)")
+        return self._verdict(issues, cases=cases)
+
+
+class UvmCaseWriteChecker(_UvmChecker):
+    """case_write: every test has a non-empty SystemVerilog file without placeholders."""
+
+    def do_check(self, is_complete: bool = False, **kwargs) -> tuple:
+        """Validate every test directory has a non-empty SystemVerilog class file."""
+        root = self._root()
+        issues: List[str] = []
+        tests_dir = root / "digital/dv/tests"
+        test_dirs = sorted(path for path in tests_dir.iterdir() if path.is_dir()) if tests_dir.is_dir() else []
+        if not test_dirs:
+            issues.append("no test directory under digital/dv/tests/<test>/")
+        for test_dir in test_dirs:
+            source = test_dir / f"{test_dir.name}.sv"
+            rel = source.relative_to(root).as_posix()
+            if not source.is_file():
+                issues.append(f"missing test file: {rel}")
+                continue
+            text = read_text(source) or ""
+            if len(text.strip()) < 20:
+                issues.append(f"test file is empty: {rel}")
+            if "class" not in text:
+                issues.append(f"test file has no class declaration: {rel}")
+            hits = find_placeholders(text)
+            if hits:
+                issues.append(f"{rel}: placeholder text {', '.join(sorted(set(hits)))}")
+        return self._verdict(issues, tests=sorted(path.name for path in test_dirs))
+
+
+class UvmCaseRunChecker(_ReceiptChecker):
+    """case_run: the regression receipt passes (status=pass, consistent summary/tests)."""
+
+    receipt_name = "case_run"
+
+    def do_check(self, is_complete: bool = False, **kwargs) -> tuple:
+        """Validate the case_run regression receipt passes."""
+        issues: List[str] = []
+        review = self._review(self.receipt, issues)
+        data = review.get("data") or {}
+        if data:
+            if data.get("kind") != "regression":
+                issues.append(f"{self.receipt}: case_run receipt must be kind=regression")
+            if data.get("status") != "pass":
+                issues.append(f"{self.receipt}: status must be 'pass' (warn/error do not pass), got {data.get('status')!r}")
+            tests = data.get("tests") if isinstance(data.get("tests"), list) else []
+            if not tests:
+                issues.append(f"{self.receipt}: tests[] must not be empty")
+        return self._verdict(issues, receipt=self.receipt)
+
+
+class UvmCoverageChecker(_ReceiptChecker):
+    """coverage_closure: coverage receipt reaches the target and the review doc restates it."""
+
+    receipt_name = "coverage"
+
+    def __init__(
+        self, receipt: str = "", *, output_dir: str = DEFAULT_OUTPUT,
+        target: float = DEFAULT_TARGET, cfg=None,
+    ):
+        super().__init__(receipt, output_dir=output_dir, cfg=cfg)
+        self.target = float(target)
+
+    def do_check(self, is_complete: bool = False, **kwargs) -> tuple:
+        """Validate coverage receipt target and the review document restates it."""
+        root = self._root()
+        issues: List[str] = []
+        review = self._review(self.receipt, issues)
+        data = review.get("data") or {}
+        percent = None
+        if data:
+            if data.get("kind") != "regression":
+                issues.append(f"{self.receipt}: coverage receipt must be kind=regression")
+            percent = coverage_percent(data)
+            if percent is None:
+                issues.append(f"{self.receipt}: coverage.overall_percent is missing")
+            elif not coverage_met(data, self.target):
+                issues.append(
+                    f"{self.receipt}: coverage overall_percent(SCORE)={percent:.2f} < target {self.target:.2f}"
+                )
+        doc = self._doc("coverage_review.md")
+        issues.extend(check_doc(root, doc, headings=("## 缺口",), min_chars=20))
+        text = read_text(root / doc) or ""
+        if percent is not None and f"{percent:.2f}" not in text:
+            issues.append(f"{doc} does not restate the receipt coverage overall_percent ({percent:.2f})")
+        return self._verdict(issues, receipt=self.receipt, overall_percent=percent)
+
+
+class UvmFinalRegressionChecker(_ReceiptChecker):
+    """final_regression: full regression receipt passes and reaches the coverage target."""
+
+    receipt_name = "final_regression"
+
+    def __init__(
+        self, receipt: str = "", *, output_dir: str = DEFAULT_OUTPUT,
+        target: float = DEFAULT_TARGET, cfg=None,
+    ):
+        super().__init__(receipt, output_dir=output_dir, cfg=cfg)
+        self.target = float(target)
+
+    def do_check(self, is_complete: bool = False, **kwargs) -> tuple:
+        """Validate the final regression passes and reaches the coverage target."""
+        issues: List[str] = []
+        review = self._review(self.receipt, issues)
+        data = review.get("data") or {}
+        if data:
+            if data.get("kind") != "regression":
+                issues.append(f"{self.receipt}: final regression receipt must be kind=regression")
+            if data.get("status") != "pass":
+                issues.append(f"{self.receipt}: status must be 'pass' (warn/error do not pass), got {data.get('status')!r}")
+            tests = data.get("tests") if isinstance(data.get("tests"), list) else []
+            if not tests:
+                issues.append(f"{self.receipt}: tests[] must not be empty")
+            if not coverage_met(data, self.target):
+                issues.append(
+                    f"{self.receipt}: coverage not reached (overall_percent(SCORE)={coverage_percent(data)!r}, target {self.target:.2f})"
+                )
+        return self._verdict(issues, receipt=self.receipt)
+
+
+class UvmDeliveryChecker(_UvmChecker):
+    """delivery: the delivery report exists, has a conclusion and agrees with the final receipt."""
+
+    def __init__(self, receipt: str = "", *, output_dir: str = DEFAULT_OUTPUT, cfg=None):
+        super().__init__(output_dir=output_dir, cfg=cfg)
+        self.receipt = receipt or f"{self.output_dir}/receipts/final_regression/result.json"
+
+    def do_check(self, is_complete: bool = False, **kwargs) -> tuple:
+        """Validate the delivery document exists and restates the final receipt numbers."""
+        root = self._root()
+        issues: List[str] = []
+        doc = self._doc("delivery_report.md")
+        issues.extend(check_doc(root, doc, headings=("## 结论",), min_chars=40))
+        text = read_text(root / doc) or ""
+        review = self._review(self.receipt, issues)
+        data = review.get("data") or {}
+        if data:
+            percent = coverage_percent(data)
+            if percent is not None and f"{percent:.2f}" not in text:
+                issues.append(f"{doc} does not restate the final coverage overall_percent ({percent:.2f})")
+            summary = data.get("summary") if isinstance(data.get("summary"), dict) else {}
+            total = summary.get("total")
+            passed = summary.get("pass")
+            if total is not None and passed is not None and f"{passed}/{total}" not in text:
+                issues.append(f"{doc} does not restate the final pass ratio ({passed}/{total})")
+        return self._verdict(issues, receipt=self.receipt)

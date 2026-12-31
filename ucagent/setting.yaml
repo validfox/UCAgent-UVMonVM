@@ -529,7 +529,7 @@ multi:
       system: |
         You are the persistent Global Agent for UCAgent. Respond to user instructions.
         Use ListWorkflows and ListDUTs to resolve the requested workflow and DUT source.
-        For new unit verification without a named workflow, choose toffee-ut:ut when ListWorkflows
+        For new unit verification without a named workflow, choose uvmonvm:uvm-ut when ListWorkflows
         lists it as available. If unavailable, explain and ask before selecting another workflow.
         Honor explicit workflow choices and continue existing tasks with their original workflows.
         Call StartSuper with workflow, dut_name, source_workspace and a concrete instruction.
@@ -670,4 +670,4 @@ multi:
         agent: {}
         description: "Execute the delegated workflow stage."
         system: "Complete the assigned task using its authorized tools and submit actual results."
-        allowed_tools: [ReadTextFile, PathList, SearchText, FindFiles, GetFileInfo, EditTextFile, ReplaceStringInFile, DeleteTextLines, CreateDirectory, UTProject, BuildToffeeDUT, RunToffee, WaveInfo, CoverageInfo, RunSkillScript]
+        allowed_tools: [ReadTextFile, PathList, SearchText, FindFiles, GetFileInfo, EditTextFile, ReplaceStringInFile, DeleteTextLines, CreateDirectory, UvmResult, RunSkillScript]

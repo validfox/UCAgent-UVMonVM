@@ -1,0 +1,76 @@
+{
+  "tests": [
+    {
+      "schema_version": 1,
+      "kind": "sim",
+      "project": "mcuplus",
+      "block": "",
+      "sim_type": "rtl",
+      "simulator": "vcs",
+      "test": "hello_world",
+      "seed": 1735324713,
+      "repeat_index": 1,
+      "run_dir": "/home/felix/sim/mcuplus/regr_a_1231113647/hello_world_00002",
+      "compile_ok": true,
+      "sim_done": true,
+      "log": "/home/felix/sim/mcuplus/regr_a_1231113647/hello_world_00002/latest_sim.log",
+      "status": "pass",
+      "message": ""
+    },
+    {
+      "schema_version": 1,
+      "kind": "sim",
+      "project": "mcuplus",
+      "block": "",
+      "sim_type": "rtl",
+      "simulator": "vcs",
+      "test": "hello_world",
+      "seed": 2039430360,
+      "repeat_index": 0,
+      "run_dir": "/home/felix/sim/mcuplus/regr_a_1231113647/hello_world_00001",
+      "compile_ok": true,
+      "sim_done": true,
+      "log": "/home/felix/sim/mcuplus/regr_a_1231113647/hello_world_00001/latest_sim.log",
+      "status": "pass",
+      "message": ""
+    }
+  ],
+  "schema_version": 1,
+  "kind": "regression",
+  "project": "mcuplus",
+  "block": "",
+  "sim_type": "rtl",
+  "simulator": "vcs",
+  "regr_lists": [
+    "ai.lst"
+  ],
+  "groups": [
+    "A"
+  ],
+  "run_dir": "/home/felix/sim/mcuplus/regr_a_1231113647",
+  "coverage": {
+    "enabled": true,
+    "report_dir": "/home/felix/sim/mcuplus/regr_a_1231113647/urgReport",
+    "overall_percent": 46.25,
+    "metrics": {
+      "score": 46.25,
+      "line": 94.18,
+      "cond": 62.92,
+      "toggle": 1.29,
+      "fsm": 0.0,
+      "branch": 72.88,
+      "assert": null
+    }
+  },
+  "cmd_line": "/home/felix/projects/mcuplus/digital/dv/script/grievous.py -r ai.lst -g A -cov -cm",
+  "summary": {
+    "total": 2,
+    "pass": 2,
+    "warn": 0,
+    "error": 0
+  },
+  "status": "pass",
+  "started_at": "2026-12-31 11:36:47.198836",
+  "finished_at": "2026-12-31 11:37:31.561789",
+  "duration_s": 44.362953
+}

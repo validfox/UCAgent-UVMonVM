@@ -1,0 +1,165 @@
+"""Simulated walkthrough of uvmonvm:uvm-ut (preflight -> delivery) and negative gates."""
+
+from __future__ import annotations
+
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+
+from helpers import REGRESSION_RESULT, SIM_LOG, build_valid_workspace, write_json
+from ucagent.core.agent.configuration import resolve_task_configuration
+from ucagent.core.plugins import create_plugin_checker_registry
+from ucagent.core.stage.vstage import get_root_stage
+from uvmonvm.tools import UvmResult
+
+EXPECTED_STAGES = [
+    "preflight", "spec_analysis", "verification_plan", "env_generate", "compile", "smoke",
+    "case_plan", "case_write", "case_run", "coverage_closure", "final_regression", "delivery",
+]
+
+
+def _load_stages(workspace: Path):
+    task = resolve_task_configuration(
+        str(workspace), "mcuplus", applications=["uvmonvm:uvm-ut"],
+        cfg_override={"skill.use_skill": False},
+    )
+    assert task.workflow_ref == "uvmonvm:uvm-ut"
+    assert task.output == "ai-docs"
+    registry = create_plugin_checker_registry(task.plugins)
+    root_stage = get_root_stage(task.cfg, str(workspace), None, checker_registry=registry)
+    return root_stage.substages, task
+
+
+def _check_stage(workspace: Path, name: str):
+    stages, _ = _load_stages(workspace)
+    stage = next(stage for stage in stages if stage.name == name)
+    return stage.do_check(is_complete=True)
+
+
+def test_walkthrough_preflight_to_delivery_passes_with_sample_workspace(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    stages, _ = _load_stages(workspace)
+    assert [stage.name for stage in stages] == EXPECTED_STAGES
+    for stage in stages:
+        ok, info = stage.do_check(is_complete=True)
+        assert ok, f"{stage.name}: {info}"
+
+
+def test_placeholder_in_delivery_report_is_rejected(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    (workspace / "ai-docs" / "delivery_report.md").write_text(
+        "# 交付报告\n\n## 结论\n- 结论待补充：TODO 填写最终结果\n", encoding="utf-8")
+    ok, info = _check_stage(workspace, "delivery")
+    assert ok is False
+    assert "placeholder" in str(info)
+
+
+def test_tampered_regression_receipt_is_rejected(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    receipt = workspace / "ai-docs" / "receipts" / "case_run" / "result.json"
+    data = json.loads(receipt.read_text(encoding="utf-8"))
+    data["summary"]["total"] = 5
+    receipt.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    ok, info = _check_stage(workspace, "case_run")
+    assert ok is False
+    assert "summary.total" in str(info)
+
+
+def test_warn_only_smoke_is_not_a_pass(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    receipt = workspace / "ai-docs" / "receipts" / "smoke" / "result.json"
+    data = json.loads(receipt.read_text(encoding="utf-8"))
+    data["status"] = "warn"
+    data["message"] = "UVM_WARNING hello_world.sv(12): sample warning"
+    receipt.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    ok, info = _check_stage(workspace, "smoke")
+    assert ok is False
+    assert "status must be 'pass'" in str(info)
+
+
+def test_uvm_error_in_log_is_rejected(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    log = workspace / "ai-docs" / "receipts" / "smoke" / "latest_sim.log"
+    log.write_text(log.read_text(encoding="utf-8").replace("UVM_ERROR :    0", "UVM_ERROR :    3"), encoding="utf-8")
+    ok, info = _check_stage(workspace, "smoke")
+    assert ok is False
+    assert "UVM_ERROR must be 0" in str(info)
+
+
+def test_missing_sim_log_is_rejected(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    (workspace / "ai-docs" / "receipts" / "smoke" / "latest_sim.log").unlink()
+    ok, info = _check_stage(workspace, "smoke")
+    assert ok is False
+    assert "test_done" in str(info)
+
+
+def test_coverage_below_target_fails_closure(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    for name in ("coverage", "final_regression"):
+        receipt = workspace / "ai-docs" / "receipts" / name / "result.json"
+        data = json.loads(receipt.read_text(encoding="utf-8"))
+        data["coverage"]["overall_percent"] = 46.25
+        data["coverage"]["metrics"]["score"] = 46.25
+        receipt.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    ok, info = _check_stage(workspace, "coverage_closure")
+    assert ok is False
+    assert "46.25" in str(info) and "target" in str(info)
+    ok, info = _check_stage(workspace, "final_regression")
+    assert ok is False
+    assert "coverage not reached" in str(info)
+
+
+def test_real_regression_fixture_below_target_is_rejected(tmp_path):
+    """The archived real regression (overall 46.25) must not pass the final gate."""
+    workspace = build_valid_workspace(tmp_path / "ws")
+    shutil.copyfile(REGRESSION_RESULT, workspace / "ai-docs" / "receipts" / "final_regression" / "result.json")
+    ok, info = _check_stage(workspace, "final_regression")
+    assert ok is False
+    assert "coverage not reached" in str(info)
+
+
+def test_template_token_leftover_is_rejected(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    package = workspace / "digital" / "dv" / "uvc" / "uart_uvc" / "uart_package.sv"
+    package.write_text(package.read_text(encoding="utf-8") + "// xwing leftover\n", encoding="utf-8")
+    ok, info = _check_stage(workspace, "env_generate")
+    assert ok is False
+    assert "xwing" in str(info)
+
+
+def test_missing_receipt_is_rejected(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    (workspace / "ai-docs" / "receipts" / "compile" / "result.json").unlink()
+    ok, info = _check_stage(workspace, "compile")
+    assert ok is False
+    assert "missing receipt" in str(info)
+
+
+def test_plan_must_map_every_functional_point(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    (workspace / "ai-docs" / "verification_plan.md").write_text(
+        "# 验证计划\n\n## 测试点\n- TP-1 对应 F-1：仅覆盖 F-1\n\n## 覆盖项\n- CG-1 对应 F-1\n",
+        encoding="utf-8")
+    ok, info = _check_stage(workspace, "verification_plan")
+    assert ok is False
+    assert "F-2" in str(info)
+
+
+def test_uvm_result_tool_lists_and_shows_receipts(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    tool = UvmResult(workspace=str(workspace), output_dir="ai-docs")
+    listed = tool._run(action="list")
+    assert listed["ok"] is True
+    names = [item["receipt"] for item in listed["receipts"]]
+    assert "ai-docs/receipts/smoke/result.json" in names
+    assert any(item["kind"] == "regression" for item in listed["receipts"])
+    shown = tool._run(action="show", receipt="ai-docs/receipts/smoke/result.json")
+    assert shown["ok"] is True
+    assert shown["summary"]["status"] == "pass"
+    missing = tool._run(action="show", receipt="ai-docs/receipts/none/result.json")
+    assert missing["ok"] is False and missing["error_code"] == "RECEIPT_NOT_FOUND"
+    escaped = tool._run(action="show", receipt="../../outside.json")
+    assert escaped["ok"] is False and escaped["error_code"] == "PATH_OUTSIDE_WORKSPACE"

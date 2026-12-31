@@ -143,9 +143,9 @@ def build_argument_parser(prog="ucagent", *, discovery=False, application: Plugi
                 "  %(prog)s workspace Adder --tui\n"
                 "  %(prog)s workspace Adder --mcp-server")
     if prog == "ucagent":
-        examples = ("The default workflow for a new direct task is toffee-ut:ut.\n"
+        examples = ("The default workflow for a new direct task is uvmonvm:uvm-ut.\n"
                     "Subcommands: attach, prepare-workspace, clean-workspace. Use --list-apps to list applications.\n\n"
-                    + examples + "\n  %(prog)s toffee-ut workspace Adder"
+                    + examples + "\n  %(prog)s uvmonvm workspace Adder"
                     "\n  %(prog)s --as-master\n  %(prog)s --list-apps")
     parser = _TaskArgumentParser(
         application=application,

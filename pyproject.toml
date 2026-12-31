@@ -8,10 +8,9 @@ description = "UnityChip Verification Agent - AI-powered hardware verification t
 authors = [
     {name = "XS-MLVP", email = "unitychip@bosc.ac.cn"},
 ]
-license = "Apache-2.0 AND MPL-2.0"
+license = "Apache-2.0"
 license-files = [
     "LICENSE", "NOTICE.md",
-    "ucagent/applications/ToffeeUT/src/toffee_ut/skills/ucv4xs-workflow/references/LICENSE-MPL-2.0.txt",
 ]
 readme = "README.en.md"
 requires-python = ">=3.11"
@@ -31,7 +30,6 @@ dependencies = [
     "psutil>=7.1.0",
     "langfuse>=3.9.1",
     "gitpython>=3.1.43",
-    "uc-toffee[runner]>=2.5.0,<3",
     "textual>=7.3.0",
     "Jinja2>=3.1.6",
     "fastapi>=0.135.0",
@@ -39,10 +37,6 @@ dependencies = [
     "aiohttp>=3.13.5,<4",
     "docker>=7.1.0",
     "kubernetes>=33.1.0",
-    # Waveform-analysis readers.
-    "wavekit>=0.7.0,<0.8.0",
-    "pywellen>=0.25.7,<0.26",
-    "pylibfst>=0.2.1,<0.3",
     "packaging>=24,<27",
     "PyYAML>=6.0,<7.0",
     "pydantic>=2.7,<3",
@@ -87,15 +81,15 @@ ucagent = [
     "interfaces/terminal/**/*.tcss",
     "scripts/**/*",
 ]
-# ToffeeUT is bundled with the framework. The
-# project manifest and the full src tree (workflows, presets, templates,
-# skills, docs) ship as package data; tests do not. The other plugin projects
+# UVMonVM is bundled with the framework. The
+# project manifest and the full src tree (workflow, checkers, tools, guide_doc,
+# fixtures) ship as package data; tests do not. The other plugin projects
 # stay source-tree only and are distributed as their own packages. The key is quoted because the package name contains a
 # dot; an unquoted `ucagent.applications` would try to mutate the plain `ucagent`
 # array above, which TOML forbids.
 "ucagent.applications" = [
-    "ToffeeUT/ucagent-plugin.toml",
-    "ToffeeUT/src/**/*",
+    "UVMonVM/ucagent-plugin.toml",
+    "UVMonVM/src/**/*",
 ]
 
 [tool.setuptools.exclude-package-data]

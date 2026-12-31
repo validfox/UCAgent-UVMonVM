@@ -1,0 +1,4 @@
+schema_version = 1
+name = "uvmonvm"
+entry = "uvmonvm.plugin:get_plugin"
+python_path = "src"

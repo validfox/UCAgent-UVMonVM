@@ -1,0 +1,211 @@
+template: null
+output: ai-docs
+tools:
+  selected_tools:
+  - RoleInfo
+  - CurrentTips
+  - Status
+  - Detail
+  - StageJournal
+  - AllStageJournal
+  - SetCurrentStageJournal
+  - Check
+  - Complete
+  - KillCheck
+  - Exit
+  - PathList
+  - GetFileInfo
+  - FindFiles
+  - SearchText
+  - ReadTextFile
+  - CreateDirectory
+  - EditTextFile
+  - ReplaceStringInFile
+  - DeleteTextLines
+  - UvmResult
+write_dirs:
+- '{OUT}'
+- digital/dv
+un_write_dirs:
+- '{GUIDE_DOC}'
+guide_doc:
+  enable: true
+  core_copy_policy:
+    default_action: ignore
+    retain: []
+    override: []
+    ignore: []
+  plugin_copy_policy:
+    default_action: retain
+    retain: []
+    ignore: []
+skill:
+  general_skill_list: []
+mission:
+  name: '{DUT} UVM 单元验证（uvmonvm）'
+  prompt:
+    system: '你负责 {DUT} 的 UVM 单元验证：工作区根目录就是项目根（digital/project.cshrc、digital/dv/…），
+      文档写到 {OUT}（默认 ai-docs/）。先调用 CurrentTips 并读 guide_doc/ut_stages.md。
+
+      严格遵守：① 所有通过/失败/覆盖率数字只来自 gsim 的 result.json 回执与 latest_sim.log，不得编造或改写；
+      ② 通过 = result.json status 为 pass（WARN 不算过）+ compile_ok/sim_done 为 true + 日志 UVM_ERROR=0、UVM_FATAL=0、test_done；
+      ③ 覆盖率达标 = coverage.overall_percent(SCORE)=100；④ 不改 RTL、不手改回执，回执由 gsim 产出后归档到 {OUT}/receipts/<name>/；
+      ⑤ 用 UvmResult 查看已有回执，不要凭记忆填写数字。每个阶段先 SetCurrentStageJournal 再 Complete。'
+    skill_system: ''
+stage:
+- name: preflight
+  desc: 盘点项目结构与输入
+  task:
+  - 读取 guide_doc/ut_stages.md，检查工作区根目录下 digital/project.cshrc、digital/dv/sim.setup、digital/dv/script/grievous.py、digital/dv/uvc/_template/rename.csh 是否存在。
+  - 在 {OUT}/inputs_inventory.md 写“## 输入清单”：列出项目结构事实（文件存在性）与用户提供的验证目标/规格来源；缺少的输入写明缺什么，不要编造。
+  output_files:
+  - '{OUT}/inputs_inventory.md'
+  checker:
+  - name: uvm_preflight
+    clss: UvmPreflightChecker
+    args:
+      output_dir: '{OUT}'
+- name: spec_analysis
+  desc: 拆解规格为功能点与风险
+  task:
+  - 通读用户规格与相关 RTL，在 {OUT}/spec_analysis.md 中以“## 功能点”逐条列 F-1、F-2… 功能点（每条一句可验证的行为）。
+  - 以“## 风险”列出时序、边界、复位等风险点；不要留 TODO/待补充 之类占位。
+  output_files:
+  - '{OUT}/spec_analysis.md'
+  checker:
+  - name: uvm_spec
+    clss: UvmSpecChecker
+    args:
+      output_dir: '{OUT}'
+- name: verification_plan
+  desc: 测试点与覆盖项映射
+  task:
+  - 在 {OUT}/verification_plan.md 写“## 测试点”（TP-1…）与“## 覆盖项”（CG-1…），并把 spec_analysis.md 的每个 F-* 映射到至少一个 TP-* 或 CG-*。
+  output_files:
+  - '{OUT}/verification_plan.md'
+  checker:
+  - name: uvm_plan
+    clss: UvmPlanChecker
+    args:
+      output_dir: '{OUT}'
+- name: env_generate
+  desc: 从 UVC 模板生成验证环境与测试
+  task:
+  - 按 digital/dv/uvc/_template（含 rename.csh）生成 digital/dv/uvc/<name>_uvc/<name>_package.sv，替换所有模板名（不得残留 xwing）。
+  - 把 <name>_uvc 加入 digital/dv/etc/env.f；在 digital/dv/tests/<test>/<test>.sv 放下至少一个测试。
+  output_files:
+  - digital/dv/uvc
+  - digital/dv/etc/env.f
+  - digital/dv/tests
+  checker:
+  - name: uvm_template
+    clss: UvmTemplateChecker
+    args:
+      output_dir: '{OUT}'
+- name: compile
+  desc: 编译回执（gsim）
+  task:
+  - 运行编译（gsim 单测会同时编译）并把 gsim 产出的 result.json 归档到 {OUT}/receipts/compile/result.json。
+  - 用 UvmResult(action='show', receipt='{OUT}/receipts/compile/result.json') 确认 compile_ok=true；compile_ok 不为 true 时修环境后重跑，不要手改回执。
+  output_files:
+  - '{OUT}/receipts/compile/result.json'
+  checker:
+  - name: uvm_compile
+    clss: UvmCompileChecker
+    args:
+      output_dir: '{OUT}'
+      receipt: '{OUT}/receipts/compile/result.json'
+- name: smoke
+  desc: 冒烟单测通过（gsim -t）
+  task:
+  - 用 gsim 跑冒烟单测并把 result.json 与 latest_sim.log 归档到 {OUT}/receipts/smoke/。
+  - 用 UvmResult 查看回执：status 必须是 pass（WARN 不算过）、compile_ok/sim_done 为 true、日志 UVM_ERROR=0/UVM_FATAL=0/test_done；否则按日志定位修复后重跑。
+  output_files:
+  - '{OUT}/receipts/smoke/result.json'
+  - '{OUT}/receipts/smoke/latest_sim.log'
+  checker:
+  - name: uvm_smoke
+    clss: UvmSmokeChecker
+    args:
+      output_dir: '{OUT}'
+      receipt: '{OUT}/receipts/smoke/result.json'
+- name: case_plan
+  desc: 用例清单
+  task:
+  - 在 {OUT}/test_plan.md 的“## 用例清单”中逐条列 TC-1、TC-2…（test 名、激励要点、期望结果、对应 TP/CG）。
+  output_files:
+  - '{OUT}/test_plan.md'
+  checker:
+  - name: uvm_case_plan
+    clss: UvmCasePlanChecker
+    args:
+      output_dir: '{OUT}'
+- name: case_write
+  desc: 编写测试
+  task:
+  - 在 digital/dv/tests/<test>/<test>.sv 实现用例（UVM class），不得留占位；每个用例目录的文件名与目录同名。
+  output_files:
+  - digital/dv/tests
+  checker:
+  - name: uvm_case_write
+    clss: UvmCaseWriteChecker
+    args:
+      output_dir: '{OUT}'
+- name: case_run
+  desc: 用例回归（gsim -r -g -cov -cm）
+  task:
+  - 用 gsim 跑用例回归并把 result.json 归档到 {OUT}/receipts/case_run/result.json；用 UvmResult 确认 status=pass、summary 与 tests 一致。
+  - 有 warn/error 时读 result.json 的 tests[] 与日志定位，修复后重跑。
+  output_files:
+  - '{OUT}/receipts/case_run/result.json'
+  checker:
+  - name: uvm_case_run
+    clss: UvmCaseRunChecker
+    args:
+      output_dir: '{OUT}'
+      receipt: '{OUT}/receipts/case_run/result.json'
+- name: coverage_closure
+  desc: 覆盖率闭环（overall_percent=100）
+  task:
+  - 读覆盖回归回执 {OUT}/receipts/coverage/result.json 的 coverage.overall_percent 与 metrics；未达 overall_percent(SCORE)=100 时分析缺口并补用例/换种子后重跑，直到达标。
+  - 在 {OUT}/coverage_review.md 的“## 缺口”写明缺口分析，并原样重述回执的 overall_percent 数值（保留两位小数）。
+  output_files:
+  - '{OUT}/coverage_review.md'
+  - '{OUT}/receipts/coverage/result.json'
+  checker:
+  - name: uvm_coverage
+    clss: UvmCoverageChecker
+    args:
+      output_dir: '{OUT}'
+      receipt: '{OUT}/receipts/coverage/result.json'
+      target: 100
+- name: final_regression
+  desc: 最终全量回归
+  task:
+  - 用 gsim 跑全量回归（-r <list> -g <group> -cov -cm），把 result.json 归档到 {OUT}/receipts/final_regression/result.json。
+  - 用 UvmResult 确认 status=pass、tests 非空、coverage 达标（overall_percent=100）。
+  output_files:
+  - '{OUT}/receipts/final_regression/result.json'
+  checker:
+  - name: uvm_final_regression
+    clss: UvmFinalRegressionChecker
+    args:
+      output_dir: '{OUT}'
+      receipt: '{OUT}/receipts/final_regression/result.json'
+      target: 100
+- name: delivery
+  desc: 交付报告
+  task:
+  - 在 {OUT}/delivery_report.md 写“## 结论”，汇总通过/未通过项；数字必须与 final_regression 回执一致（overall_percent 两位小数、pass/total）。
+  output_files:
+  - '{OUT}/delivery_report.md'
+  checker:
+  - name: uvm_delivery
+    clss: UvmDeliveryChecker
+    args:
+      output_dir: '{OUT}'
+      receipt: '{OUT}/receipts/final_regression/result.json'
+
+common:
+  agent:
+    call_time_out: 3660

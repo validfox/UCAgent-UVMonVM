@@ -1,8 +1,8 @@
-# Bundle only the ToffeeUT runtime under the applications data package.
+# Bundle only the UVMonVM runtime under the applications data package.
 prune ucagent/applications
 include ucagent/applications/__init__.py
-include ucagent/applications/ToffeeUT/ucagent-plugin.toml
-graft ucagent/applications/ToffeeUT/src
-prune ucagent/applications/ToffeeUT/src/*.egg-info
+include ucagent/applications/UVMonVM/ucagent-plugin.toml
+graft ucagent/applications/UVMonVM/src
+prune ucagent/applications/UVMonVM/src/*.egg-info
 global-exclude *.py[cod]
 global-exclude __pycache__

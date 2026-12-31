@@ -1,0 +1,3 @@
+recursive-include src/uvmonvm *.yaml *.md *.json *.toml
+global-exclude *.py[cod]
+global-exclude __pycache__

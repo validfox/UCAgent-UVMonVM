@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "kind": "sim",
+  "project": "mcuplus",
+  "block": "",
+  "sim_type": "rtl",
+  "simulator": "vcs",
+  "test": "hello_world",
+  "seed": 1418733933,
+  "run_dir": "/home/felix/sim/mcuplus/hello_world",
+  "cmd_line": "/home/felix/projects/mcuplus/digital/dv/script/grievous.py -t hello_world -w -c",
+  "compile_ok": true,
+  "sim_done": true,
+  "log": "/home/felix/sim/mcuplus/hello_world/latest_sim.log",
+  "status": "pass",
+  "message": "",
+  "started_at": "2026-12-31 11:41:19.897065",
+  "finished_at": "2026-12-31 11:41:39.974222",
+  "duration_s": "20.077157"
+}

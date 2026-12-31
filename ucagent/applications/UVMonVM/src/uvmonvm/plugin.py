@@ -1,0 +1,64 @@
+"""UCAgent plugin provider for UVMonVM (UVM unit verification on the gsim wrapper)."""
+from pathlib import Path
+
+from ucagent import Plugin, PluginWorkflow
+
+from . import __version__
+from .checkers import (
+    UvmCasePlanChecker,
+    UvmCaseRunChecker,
+    UvmCaseWriteChecker,
+    UvmCompileChecker,
+    UvmCoverageChecker,
+    UvmDeliveryChecker,
+    UvmFinalRegressionChecker,
+    UvmPlanChecker,
+    UvmPreflightChecker,
+    UvmSmokeChecker,
+    UvmSpecChecker,
+    UvmTemplateChecker,
+)
+from .tools import create_tools
+
+
+def get_plugin() -> Plugin:
+    """Return the validated UCAgent contribution descriptor for UVMonVM."""
+    root = Path(__file__).resolve().parent
+    return Plugin(
+        name="uvmonvm",
+        version=__version__,
+        description=(
+            "UVM unit verification on the project's UVMonVM/gsim wrapper: "
+            "spec -> UVC/env/tests -> gsim smoke/regression -> coverage closure -> delivery."
+        ),
+        root=root,
+        config_sections=("uvmonvm",),
+        tool_factories=(create_tools,),
+        checkers=(
+            UvmPreflightChecker,
+            UvmSpecChecker,
+            UvmPlanChecker,
+            UvmTemplateChecker,
+            UvmCompileChecker,
+            UvmSmokeChecker,
+            UvmCasePlanChecker,
+            UvmCaseWriteChecker,
+            UvmCaseRunChecker,
+            UvmCoverageChecker,
+            UvmFinalRegressionChecker,
+            UvmDeliveryChecker,
+        ),
+        workflows=(
+            PluginWorkflow(
+                name="uvm-ut",
+                config_file=root / "workflows" / "uvm_ut.yaml",
+                purpose=(
+                    "UVM unit verification for a project that follows the dv/ layout and the "
+                    "gsim (dv/script/grievous.py) wrapper: 12 stages from preflight to delivery."
+                ),
+                guide_doc_paths=(root / "guide_doc",),
+            ),
+        ),
+        requires_ucagent=">=2.6.0,<4.0.0",
+        default_workflow="uvm-ut",
+    )

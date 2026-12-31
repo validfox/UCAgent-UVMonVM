@@ -856,7 +856,7 @@ class RoutesMixin:
             default_workflow = f"{selected[0].plugin.name}:{selected[1].name}" if selected else ""
             available_workflows = {item["workflow"] for item in workflows if not item["unavailable"]}
             if default_workflow not in available_workflows:
-                default_workflow = "toffee-ut:ut" if "toffee-ut:ut" in available_workflows else ""
+                default_workflow = "uvmonvm:uvm-ut" if "uvmonvm:uvm-ut" in available_workflows else ""
             return catalog, workflows, profiles, default_workflow
 
         @app.get("/api/launch/workflows", summary="List launchable application workflows", dependencies=[Depends(_check_password)])
