@@ -53,7 +53,7 @@ def test_idle_multi_has_global_only_and_no_business_resources(tmp_path, source):
     assert plan.interface == "tui" and not plan.default_model and not plan.model_requested
     assert prepared.initial_workflow is None and not prepared.plugins
     assert prepared.cfg.get_value("stage") == [] and prepared.template_dir is None
-    assert "toffee-ut:ut" in prepared.global_catalog.entries
+    assert "uvmonvm:uvm-ut" in prepared.global_catalog.entries
     assert load_global_settings(prepared.cfg).allowed_workflows == []
 
 
@@ -62,12 +62,12 @@ def test_exact_task_keeps_constraints_and_separate_child_role(tmp_path, continua
     """Preserve explicit task constraints while launching a non-recursive Super."""
     example = yaml.safe_load((ROOT / "docs/examples/multi-agent.yaml").read_text())
     launch = request(tmp_path, "Adder",
-                     "--application", "toffee-ut:ut", "--max-subs", "3",
+                     "--application", "uvmonvm:uvm-ut", "--max-subs", "3",
                      "--loop-msg", "Keep exact instruction", "--output", "verification",
                      "--override", "multi.super.delegation.limits.sub_tool_calls=17", "--no-use-skill",
                      config=example)
     prepared, plan, _ = prepare_launch(launch)
-    assert prepared.initial_workflow == "toffee-ut:ut"
+    assert prepared.initial_workflow == "uvmonvm:uvm-ut"
     assert launch.initial_instruction == "Keep exact instruction"
     assert not any(c.startswith(("chat ", "loop")) for c in plan.commands)
     settings = load_global_settings(prepared.cfg)
@@ -76,15 +76,15 @@ def test_exact_task_keeps_constraints_and_separate_child_role(tmp_path, continua
     assert plan.backend == "opencode"
     assert prepared.output == "mission" and "mcp" not in plan.services
     server = MasterApiServer(workspace=str(tmp_path), cfg=prepared.cfg)
-    task_id, child = allocate_task_workspace(tmp_path, "Adder", "toffee-ut:ut")
+    task_id, child = allocate_task_workspace(tmp_path, "Adder", "uvmonvm:uvm-ut")
     child.mkdir()
-    write_workspace_identity(child, "super", "Adder", task_id=task_id, workflow="toffee-ut:ut", prepared=True)
+    write_workspace_identity(child, "super", "Adder", task_id=task_id, workflow="uvmonvm:uvm-ut", prepared=True)
     ws = {"workspace_id": task_id, "task_id": task_id}
     profile = settings.launch_profiles["standard"]
     req = {"agent_role": "super", "task_id": ws["task_id"], "workspace_id": ws["workspace_id"], "client_id": "test-client",
            "profile": profile.model_dump(exclude_unset=True), "workflow": prepared.initial_workflow,
            "execution_config": child_launch_config(prepared.cfg),
-           "applications": ["toffee-ut:ut"], "application_sources": [str(ROOT / "ucagent/applications/ToffeeUT")], "dut_name": "Adder",
+           "applications": ["uvmonvm:uvm-ut"], "application_sources": [str(ROOT / "ucagent/applications/UVMonVM")], "dut_name": "Adder",
            "config": str(tmp_path / "launch.yaml"), "instruction": launch.initial_instruction}
     if continuation:
         req["execution_config"]["overrides"].append({"multi.super.launch.loop": False})
@@ -95,7 +95,7 @@ def test_exact_task_keeps_constraints_and_separate_child_role(tmp_path, continua
     server.stop()
     assert "--internal-super" in argv and "--agent-mode" not in argv
     assert argv.count("--application") == 1
-    assert argv[argv.index("--application") + 1] == "toffee-ut:ut"
+    assert argv[argv.index("--application") + 1] == "uvmonvm:uvm-ut"
     token = LAUNCH_CONFIG.set(req["launch_config"])
     try:
         child_launch = LaunchRequest(**parse_launch_options(get_args(argv[2:])))
@@ -103,7 +103,7 @@ def test_exact_task_keeps_constraints_and_separate_child_role(tmp_path, continua
     finally:
         LAUNCH_CONFIG.reset(token)
     assert agent_role(child_prepared.cfg) == "super" and child_prepared.initial_workflow is None
-    assert child_prepared.workflow_ref == "toffee-ut:ut" and child_prepared.dut_name == "Adder"
+    assert child_prepared.workflow_ref == "uvmonvm:uvm-ut" and child_prepared.dut_name == "Adder"
     assert child_prepared.output == "verification"
     assert child_prepared.cfg.get_value("multi.super.delegation.max_parallel_subs") == 3
     assert child_plan.backend == "codex"
@@ -134,7 +134,7 @@ def test_explicit_profile_backend_and_sub_limit(tmp_path, flags, configured, exp
 
 
 @pytest.mark.parametrize("flags,error", [
-    (["--agent-mode", "multi", "--application", "toffee-ut:ut"], "DUT name"),
+    (["--agent-mode", "multi", "--application", "uvmonvm:uvm-ut"], "DUT name"),
     (["DUT", "--agent-mode", "single", "--max-subs", "2"], "multi-agent execution"),
     (["--agent-mode", "multi", "--max-subs", "129"], "1..128"),
     (["DUT", "--internal-super"], "agent_run.task_id"),
@@ -158,10 +158,10 @@ def test_replaced_mode_fields_are_rejected(tmp_path, key, value):
         request(tmp_path, "--agent-mode", "multi", config={"runtime_options": {key: value}})
 
 
-@pytest.mark.parametrize("allowed", ["toffee-ut:ut", ["toffee-ut:adopt"]])
+@pytest.mark.parametrize("allowed", ["uvmonvm:uvm-ut", ["formal:formal"]])
 def test_startup_workflow_obeys_catalog_policy(tmp_path, allowed):
     """Reject malformed policy and exact startup tasks outside the allowed catalog."""
-    launch = request(tmp_path, "Adder", "--agent-mode", "multi", "--application", "toffee-ut:ut",
+    launch = request(tmp_path, "Adder", "--agent-mode", "multi", "--application", "uvmonvm:uvm-ut",
                      config={'multi': {'global': {'policy': {'allowed_workflows': allowed}}}})
     with pytest.raises(ValueError, match="multi.global.policy.allowed_workflows"):
         prepare_launch(launch)
@@ -286,11 +286,11 @@ def test_global_without_positionals_separates_project_and_session(tmp_path, monk
     assert not (tmp_path / "mission").exists()
 
 
-def test_global_discovers_toffeeut_and_explicit_workflow_alternatives_without_activation(tmp_path):
+def test_global_discovers_uvmonvm_and_explicit_workflow_alternatives_without_activation(tmp_path):
     """The default Global catalog keeps alternative workflows without loading business tools."""
     launch = request(tmp_path, "--agent-mode", "multi")
     prepared, _, _ = prepare_launch(launch)
-    assert {"toffee-ut:ut", "toffee-ut:adopt", "formal:formal"} <= prepared.global_catalog.entries.keys()
+    assert {"uvmonvm:uvm-ut", "formal:formal"} <= prepared.global_catalog.entries.keys()
     assert not prepared.plugins and not prepared.guide_doc_paths and not prepared.skill_paths
     assert prepared.cfg.get_value("stage") == []
 
@@ -302,7 +302,7 @@ def test_broken_discovered_plugin_does_not_block_other_workflows(tmp_path):
     (broken / "ucagent-plugin.toml").write_text("invalid = true\n")
     launch = request(tmp_path, "--agent-mode", "multi", config={"plugin": {"search_paths": [str(broken.parent)]}})
     prepared, _, _ = prepare_launch(launch)
-    assert "toffee-ut:ut" in prepared.global_catalog.entries
+    assert "uvmonvm:uvm-ut" in prepared.global_catalog.entries
     assert any("broken" in row["plugin"] for row in prepared.global_catalog.errors)
 
 

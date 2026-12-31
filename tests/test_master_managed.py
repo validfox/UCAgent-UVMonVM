@@ -1001,7 +1001,7 @@ def test_stop_verification_tasks_reaches_live_agents_without_task_records(manage
 
     server._agents["orphan-agent"] = {
         "id": "orphan-agent", "last_seen": _now(), "client_exit": False,
-        "extra": {"workspace": str(Path(server.workspace) / "task-9@Adder@toffee-ut@ut")},
+        "extra": {"workspace": str(Path(server.workspace) / "task-9@Adder@uvmonvm@uvm-ut")},
         "cmd_api_tcp": "http://127.0.0.1:12345", "cmd_api_password": "test-password",
     }
     class Response:

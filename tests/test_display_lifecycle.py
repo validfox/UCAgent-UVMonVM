@@ -566,7 +566,7 @@ def test_live_snapshot_and_archive_share_sub_identity(tmp_path, paged):
     """Real snapshot producers merge one live Sub once and keep earlier executions distinct."""
     from ucagent.runtime.agent_view import runtime_agent_snapshot
     sub_id = "stage-001-prepare-sub-001"
-    workspace = tmp_path / "task-1@DUT@toffee-ut@ut"
+    workspace = tmp_path / "task-1@DUT@uvmonvm@uvm-ut"
     task = {"task_id": "task", "client_id": "run", "process_status": "running",
             "agent_role": "super", "workspace_dir": str(workspace), "cmd_api": {"status": "running"}}
     multi = SimpleNamespace(

@@ -204,19 +204,19 @@ def test_master_saved_task_selection_and_confinement(api, tmp_path, tmp_path_fac
     client, host, _ = api
     root = tmp_path_factory.mktemp("management")
     host.controller.workspace_access.task_root = root
-    child = saved_workspace(task_directory(root, "task-11", "DUT", "toffee-ut:ut", "named"))
-    write_workspace_identity(child, mode, "DUT", task_id="task-11", workflow="toffee-ut:ut", task_name="named", prepared=True)
+    child = saved_workspace(task_directory(root, "task-11", "DUT", "uvmonvm:uvm-ut", "named"))
+    write_workspace_identity(child, mode, "DUT", task_id="task-11", workflow="uvmonvm:uvm-ut", task_name="named", prepared=True)
     (child / "report").mkdir()
     (child / "report/style.css").write_text("body{}")
     (child / "report/index.html").write_text('<link href="style.css">')
     key = "task-11"
     private = saved_workspace(root / ".ucagent/master_db")
     (private / "internal").write_text("private")
-    saved_workspace(root / "task-1@DUT@toffee-ut@ut")
+    saved_workspace(root / "task-1@DUT@uvmonvm@uvm-ut")
     saved_workspace(child / "nested")
-    (root / "task-5@DUT@toffee-ut@ut").symlink_to(child, target_is_directory=True)
-    partial = saved_workspace(task_directory(root, "task-6", "DUT", "toffee-ut:ut"))
-    write_workspace_identity(partial, mode, "DUT", task_id="task-6", workflow="toffee-ut:ut", prepared=False)
+    (root / "task-5@DUT@uvmonvm@uvm-ut").symlink_to(child, target_is_directory=True)
+    partial = saved_workspace(task_directory(root, "task-6", "DUT", "uvmonvm:uvm-ut"))
+    write_workspace_identity(partial, mode, "DUT", task_id="task-6", workflow="uvmonvm:uvm-ut", prepared=False)
     listing = client.get("/api/sub_workspaces").json()
     assert listing["summary"]["can_delete"] is False
     assert [row["path"] for row in listing["data"]] == [child.name]
@@ -226,7 +226,7 @@ def test_master_saved_task_selection_and_confinement(api, tmp_path, tmp_path_fac
         assert response.json()["data"]["workspace"] == str(child)
     for params in ({"path": child.name, "task_id": "task-1"}, {"task_id": "task-11", "workspace_id": "wrong"}):
         assert client.get("/api/sub_workspace", params=params).status_code == 404
-    for path in (".", "..", ".ucagent/master_db", "task-5@DUT@toffee-ut@ut", partial.name,
+    for path in (".", "..", ".ucagent/master_db", "task-5@DUT@uvmonvm@uvm-ut", partial.name,
                  child.name + "/nested", str(tmp_path)):
         assert client.get("/api/files", params={"sub_workspace": path}).status_code == 404
     assert client.get("/api/files").json()["workspace"] == str(tmp_path)

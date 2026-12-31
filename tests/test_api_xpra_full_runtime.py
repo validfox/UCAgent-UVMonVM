@@ -11,7 +11,6 @@ import base64
 import json
 import os
 from pathlib import Path
-import pty
 import signal
 import shutil
 import socket
@@ -23,6 +22,7 @@ import uuid
 import aiohttp
 import psutil
 import pytest
+pty = pytest.importorskip("pty")  # POSIX-only module; skip on Windows
 import requests
 
 from runtime_requirements import require_xpra_runtime

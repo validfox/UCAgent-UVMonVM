@@ -75,7 +75,6 @@ ucagent = [
     "core/locales/*.yaml",
     "core/multi_agent/global_agent/workflow.yaml",
     "core/backends/assets/**/*",
-    "interfaces/server/fst_converter/**/*",
     "interfaces/server/static/**/*",
     "interfaces/server/templates/**/*",
     "interfaces/terminal/**/*.tcss",

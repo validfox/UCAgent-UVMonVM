@@ -3,7 +3,6 @@
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
-import pty
 import select
 import shlex
 import signal
@@ -11,6 +10,7 @@ import sys
 import time
 
 import pytest
+pty = pytest.importorskip("pty")  # POSIX-only module; skip on Windows
 
 from ucagent.interfaces.server import api_terminal
 from ucagent.interfaces.server.api_terminal import _ManagedProcess

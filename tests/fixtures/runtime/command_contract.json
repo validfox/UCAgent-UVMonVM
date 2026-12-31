@@ -3073,24 +3073,6 @@
       "review_scope": "migrate_dependency_or_documentation"
     },
     {
-      "path": "docs/content/02_usage/09_web_xpra.en.md",
-      "markers": [
-        "pdb_mention",
-        "business_command"
-      ],
-      "kind": "documentation",
-      "review_scope": "migrate_dependency_or_documentation"
-    },
-    {
-      "path": "docs/content/02_usage/09_web_xpra.md",
-      "markers": [
-        "pdb_mention",
-        "business_command"
-      ],
-      "kind": "documentation",
-      "review_scope": "migrate_dependency_or_documentation"
-    },
-    {
       "path": "docs/content/02_usage/10_runtime_control.en.md",
       "markers": [
         "business_command"
@@ -3317,44 +3299,6 @@
       "review_scope": "migrate_dependency_or_documentation"
     },
     {
-      "path": "docs/content/04_case/toffee_ut/failures.en.md",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "docs/content/04_case/toffee_ut/failures.md",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "docs/content/04_case/toffee_ut/options.en.md",
-      "markers": [
-        "business_command"
-      ],
-      "batches": [
-        "B09"
-      ],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "docs/content/04_case/toffee_ut/options.md",
-      "markers": [
-        "business_command"
-      ],
-      "batches": [
-        "B09"
-      ],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
       "path": "examples/BatchRun/README.md",
       "markers": [
         "business_command"
@@ -3427,14 +3371,6 @@
       "review_scope": "inspect_command_usage"
     },
     {
-      "path": "examples/ToffeeUT/README.md",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage"
-    },
-    {
       "path": "examples/WebAPI/README.md",
       "markers": [
         "pdb_mention",
@@ -3451,15 +3387,6 @@
       "kind": "test",
       "review_scope": "inspect_command_usage",
       "review_note": "Historical benchmark imports the retired debugger; not an active runtime consumer."
-    },
-    {
-      "path": "tests/distribution_probe.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "test",
-      "review_scope": "inspect_command_usage",
-      "review_note": "Installed distribution probes verify scoped command timeout propagation from project configuration to child Agents."
     },
     {
       "path": "tests/test_agent_presentation_regressions.py",
@@ -3479,14 +3406,6 @@
       "review_scope": "migrate_dependency_or_documentation"
     },
     {
-      "path": "tests/test_api_master_task_logs.py",
-      "markers": [
-        "pdb_service"
-      ],
-      "kind": "test",
-      "review_scope": "migrate_dependency_or_documentation"
-    },
-    {
       "path": "tests/test_api_master_task_queue.py",
       "markers": [
         "pdb_service"
@@ -3496,14 +3415,6 @@
     },
     {
       "path": "tests/test_api_master_websocket.py",
-      "markers": [
-        "pdb_service"
-      ],
-      "kind": "test",
-      "review_scope": "migrate_dependency_or_documentation"
-    },
-    {
-      "path": "tests/test_api_terminal_web_console.py",
       "markers": [
         "pdb_service"
       ],
@@ -3593,14 +3504,6 @@
       "review_scope": "migrate_dependency_or_documentation"
     },
     {
-      "path": "tests/test_dashboard_stage_view.js",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage"
-    },
-    {
       "path": "tests/test_diff_ops.py",
       "markers": [
         "business_command"
@@ -3635,15 +3538,6 @@
       "review_scope": "inspect_command_usage"
     },
     {
-      "path": "tests/test_global_launch.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "test",
-      "review_scope": "inspect_command_usage",
-      "review_note": "Global launch tests verify scoped command timeout propagation from explicit and default project configuration."
-    },
-    {
       "path": "tests/test_global_tui.py",
       "markers": [
         "business_command"
@@ -3659,14 +3553,6 @@
       "kind": "test",
       "review_scope": "inspect_command_usage",
       "review_note": "Verify web history pagination and changed-files display data."
-    },
-    {
-      "path": "tests/test_initialization.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "test",
-      "review_scope": "migrate_dependency_or_documentation"
     },
     {
       "path": "tests/test_launch_configuration_contract.py",
@@ -3704,14 +3590,6 @@
         "pdb_mention",
         "pdb_service",
         "pdb_type"
-      ],
-      "kind": "test",
-      "review_scope": "migrate_dependency_or_documentation"
-    },
-    {
-      "path": "tests/test_mcps.py",
-      "markers": [
-        "pdb_service"
       ],
       "kind": "test",
       "review_scope": "migrate_dependency_or_documentation"
@@ -3759,14 +3637,6 @@
       "review_scope": "migrate_dependency_or_documentation"
     },
     {
-      "path": "tests/test_workspace_attachment.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "test",
-      "review_scope": "inspect_command_usage"
-    },
-    {
       "path": "tests/test_runtime_frontends.py",
       "markers": [
         "business_command"
@@ -3780,14 +3650,6 @@
         "pdb_type",
         "debugger_control",
         "pdb_mention"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "tests/test_runtime_integration.py",
-      "markers": [
-        "business_command"
       ],
       "kind": "source_or_configuration",
       "review_scope": "inspect_command_usage"
