@@ -182,6 +182,16 @@ def build_valid_workspace(root: Path) -> Path:
     write_json(receipts / "case_run" / "result.json", regression)
     write_json(receipts / "coverage" / "result.json", regression)
     write_json(receipts / "final_regression" / "result.json", regression)
+    # receipt.json with a fingerprint matching the current sources (strong stale check)
+    from ucagent import remote_input_fingerprint
+    fingerprint = remote_input_fingerprint(str(root))
+    for name in ("compile", "smoke", "case_run", "coverage", "final_regression"):
+        write_json(receipts / name / "receipt.json", {
+            "schema_version": 1, "kind": "gsim_run_receipt", "run_id": f"20261231_120000_{name}",
+            "created_at": "2026-12-31T12:00:00+00:00",
+            "mode": "single" if name in ("compile", "smoke") else "regression",
+            "input_fingerprint": fingerprint, "rtl_fingerprint": fingerprint, "dv_fingerprint": fingerprint,
+        })
     return root
 
 

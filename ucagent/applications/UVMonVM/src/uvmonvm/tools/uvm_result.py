@@ -1,14 +1,39 @@
 """UvmResult: list/review gsim receipts archived under {OUT}/receipts/."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
-from typing import Literal
+from typing import Any, Dict, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ucagent import PluginContext, UCTool
+from ucagent import PluginContext, UCTool, remote_input_fingerprint
 
 from ..wrapper.result import list_receipts, review_receipt
+
+
+def _receipt_meta(result_path: Path) -> Dict[str, Any]:
+    """Read the sibling receipt.json (run metadata + fingerprint) when present."""
+    meta_path = result_path.parent / "receipt.json"
+    if not meta_path.is_file():
+        return {}
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return meta if isinstance(meta, dict) else {}
+
+
+def _stale_flag(meta: Dict[str, Any], root: Path) -> Optional[bool]:
+    """None when no fingerprint is recorded, else whether it differs from the current sources."""
+    recorded = str(meta.get("input_fingerprint") or "").strip()
+    if not recorded:
+        return None
+    try:
+        current = remote_input_fingerprint(str(root))
+    except Exception:  # noqa: BLE001 - metadata must not break the listing
+        return None
+    return bool(current) and recorded != current
 
 
 class UvmResultArgs(BaseModel):
@@ -47,6 +72,7 @@ class UvmResult(UCTool):
             for path in list_receipts(receipts_root):
                 review = review_receipt(path)
                 summary = review.get("summary") or {}
+                meta = _receipt_meta(path)
                 items.append({
                     "receipt": path.relative_to(root).as_posix(),
                     "ok": bool(review.get("ok")),
@@ -54,6 +80,9 @@ class UvmResult(UCTool):
                     "kind": summary.get("kind"),
                     "status": summary.get("status"),
                     "coverage": (summary.get("coverage") or {}).get("overall_percent"),
+                    "run_id": meta.get("run_id"),
+                    "created_at": meta.get("created_at"),
+                    "stale": _stale_flag(meta, root),
                 })
             return {"ok": True, "action": "list", "receipts": items}
         if not receipt:
@@ -81,6 +110,7 @@ class UvmResult(UCTool):
                 "next_action": "Run UvmResult with action=list to see available receipts.",
             }
         review = review_receipt(target)
+        meta = _receipt_meta(target)
         return {
             "ok": bool(review.get("ok")),
             "action": "show",
@@ -88,6 +118,19 @@ class UvmResult(UCTool):
             "issues": review.get("issues", []),
             "warnings": review.get("warnings", []),
             "summary": review.get("summary", {}),
+            "receipt_meta": {
+                "run_id": meta.get("run_id"),
+                "created_at": meta.get("created_at"),
+                "mode": meta.get("mode"),
+                "args": meta.get("args"),
+                "exit_code": meta.get("exit_code"),
+                "timed_out": meta.get("timed_out"),
+                "duration_s": meta.get("duration_s"),
+                "input_fingerprint": meta.get("input_fingerprint"),
+                "rtl_fingerprint": meta.get("rtl_fingerprint"),
+                "dv_fingerprint": meta.get("dv_fingerprint"),
+            } if meta else None,
+            "stale": _stale_flag(meta, root),
         }
 
 

@@ -163,3 +163,34 @@ def test_uvm_result_tool_lists_and_shows_receipts(tmp_path):
     assert missing["ok"] is False and missing["error_code"] == "RECEIPT_NOT_FOUND"
     escaped = tool._run(action="show", receipt="../../outside.json")
     assert escaped["ok"] is False and escaped["error_code"] == "PATH_OUTSIDE_WORKSPACE"
+
+
+def test_stale_receipt_is_rejected_after_source_change(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    ok, _ = _check_stage(workspace, "smoke")
+    assert ok is True
+    source = workspace / "digital" / "dv" / "tests" / "hello_world" / "hello_world.sv"
+    source.write_text(source.read_text(encoding="utf-8") + "\n// changed after the receipt\n", encoding="utf-8")
+    ok, info = _check_stage(workspace, "smoke")
+    assert ok is False
+    assert "stale receipt" in str(info)
+
+
+def test_missing_receipt_meta_is_rejected(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    (workspace / "ai-docs" / "receipts" / "compile" / "receipt.json").unlink()
+    ok, info = _check_stage(workspace, "compile")
+    assert ok is False
+    assert "missing receipt.json" in str(info)
+
+
+def test_uvm_result_tool_shows_receipt_metadata(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    tool = UvmResult(workspace=str(workspace), output_dir="ai-docs")
+    shown = tool._run(action="show", receipt="ai-docs/receipts/smoke/result.json")
+    assert shown["stale"] is False
+    assert shown["receipt_meta"]["run_id"] == "20261231_120000_smoke"
+    assert len(shown["receipt_meta"]["input_fingerprint"]) == 64
+    listed = tool._run(action="list")
+    smoke = [item for item in listed["receipts"] if item["receipt"].endswith("smoke/result.json")][0]
+    assert smoke["stale"] is False and smoke["run_id"] == "20261231_120000_smoke"

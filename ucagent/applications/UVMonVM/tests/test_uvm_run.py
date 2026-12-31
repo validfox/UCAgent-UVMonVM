@@ -110,12 +110,13 @@ def test_uvm_run_default_linux_path_uses_host_user_and_prj_name(tmp_path, monkey
 
 def test_uvm_run_without_save_leaves_no_receipt_folder(tmp_path, monkeypatch):
     workspace = build_valid_workspace(tmp_path / "ws")
+    before = (workspace / "ai-docs/receipts/compile/receipt.json").read_text(encoding="utf-8")
     tool = UvmRun(workspace=str(workspace), output_dir="ai-docs")
     _install_fake_remote(monkeypatch, PREFS)
     out = tool._run(mode="single", test="hello_world", receipt_name="compile", save=False)
     assert out["ok"] is True
     assert out["receipt"] == ""
-    assert not (workspace / "ai-docs/receipts/compile/receipt.json").exists()
+    assert (workspace / "ai-docs/receipts/compile/receipt.json").read_text(encoding="utf-8") == before
 
 
 def test_uvm_run_reports_remote_failure(tmp_path, monkeypatch):

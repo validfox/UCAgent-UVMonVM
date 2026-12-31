@@ -6,6 +6,7 @@ from ucagent.core.remote.run import (
     build_gsim_script,
     input_fingerprint,
     run_gsim,
+    split_fingerprints,
 )
 from ucagent.core.remote.ssh import ExecResult, RemoteError
 
@@ -152,3 +153,18 @@ def test_input_fingerprint_changes_with_dv_file(tmp_path):
     target = root / "digital" / "dv" / "tests" / "hello_world" / "hello_world.sv"
     target.write_text("class hello_world; int a; endclass\n", encoding="utf-8")
     assert input_fingerprint(str(root)) != first
+
+
+def test_split_fingerprints_track_rtl_and_dv_separately(tmp_path):
+    root = _project(tmp_path)
+    rtl = root / "digital" / "design" / "top" / "demo.v"
+    rtl.parent.mkdir(parents=True, exist_ok=True)
+    rtl.write_text("module demo; endmodule\n", encoding="utf-8")
+    first = split_fingerprints(str(root))
+    assert len(first["rtl_fingerprint"]) == 64 and len(first["dv_fingerprint"]) == 64
+    assert first["input_fingerprint"] != first["rtl_fingerprint"]
+    rtl.write_text("module demo; wire a; endmodule\n", encoding="utf-8")
+    second = split_fingerprints(str(root))
+    assert second["rtl_fingerprint"] != first["rtl_fingerprint"]
+    assert second["input_fingerprint"] != first["input_fingerprint"]
+    assert second["dv_fingerprint"] == first["dv_fingerprint"]

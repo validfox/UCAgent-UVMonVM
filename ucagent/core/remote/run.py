@@ -50,21 +50,56 @@ def build_gsim_script(digital_dir: str, args: List[str]) -> str:
     return f"cd {tcsh_quote(digital_dir)} && source project.cshrc && python3 \"$DV_ROOT/script/grievous.py\" {quoted_args}"
 
 
-def input_fingerprint(project_root: str) -> str:
-    """Hash project.cshrc + dv design/test/env file list & contents (source fingerprint)."""
+def _fingerprint_groups(project_root: str) -> Tuple[List[Path], List[Path]]:
+    """Collect (rtl_side, dv_side) source files for the fingerprint.
+
+    dv side: digital/project.cshrc + digital/dv/** source files (UVC/tests/env/sim.setup/.f).
+    rtl side: digital/design/** source files + any other digital/** RTL/model file lists outside dv.
+    """
     root = Path(project_root)
     digital = root / "digital"
-    files: List[Path] = []
+    dv = digital / "dv"
+    design = digital / "design"
+    dv_files: List[Path] = []
+    rtl_files: List[Path] = []
     cshrc = digital / "project.cshrc"
     if cshrc.is_file():
-        files.append(cshrc)
-    dv = digital / "dv"
+        dv_files.append(cshrc)
+
+    def wanted(path: Path) -> bool:
+        return path.suffix.lower() in _FINGERPRINT_SUFFIXES or path.name in _FINGERPRINT_NAMES
+
     if dv.is_dir():
         for path in dv.rglob("*"):
-            if not path.is_file():
+            if path.is_file() and wanted(path):
+                dv_files.append(path)
+    if design.is_dir():
+        for path in design.rglob("*"):
+            if path.is_file() and wanted(path):
+                rtl_files.append(path)
+    if digital.is_dir():
+        rtl_suffixes = {".f", ".sv", ".svh", ".v", ".vh", ".s", ".inc", ".mem", ".hex"}
+        for path in digital.rglob("*"):
+            if not path.is_file() or path in dv_files or path == cshrc:
                 continue
-            if path.suffix.lower() in _FINGERPRINT_SUFFIXES or path.name in _FINGERPRINT_NAMES:
-                files.append(path)
+            if design in path.parents:
+                continue
+            if path.suffix.lower() in rtl_suffixes or path.name in _FINGERPRINT_NAMES:
+                rtl_files.append(path)
+
+    def unique(paths: List[Path]) -> List[Path]:
+        seen = {}
+        for path in paths:
+            try:
+                seen[path.resolve()] = path
+            except OSError:
+                continue
+        return list(seen.values())
+
+    return unique(rtl_files), unique(dv_files)
+
+
+def _hash_paths(root: Path, files: List[Path]) -> str:
     digest = hashlib.sha256()
     for path in sorted(files, key=lambda p: p.relative_to(root).as_posix()):
         try:
@@ -74,6 +109,22 @@ def input_fingerprint(project_root: str) -> str:
         except OSError:
             continue
     return digest.hexdigest()
+
+
+def split_fingerprints(project_root: str) -> Dict[str, str]:
+    """Return combined + split (RTL side / dv verification side) source fingerprints."""
+    root = Path(project_root)
+    rtl_files, dv_files = _fingerprint_groups(project_root)
+    return {
+        "input_fingerprint": _hash_paths(root, rtl_files + dv_files),
+        "rtl_fingerprint": _hash_paths(root, rtl_files),
+        "dv_fingerprint": _hash_paths(root, dv_files),
+    }
+
+
+def input_fingerprint(project_root: str) -> str:
+    """Combined source fingerprint over RTL + dv verification sources (stale-receipt check)."""
+    return split_fingerprints(project_root)["input_fingerprint"]
 
 
 def _tail(text: str, limit: int = 2000) -> str:
@@ -290,6 +341,7 @@ def run_gsim(
             if report_dir:
                 save("dashboard.html", _fetch_text(config, report_dir + "/dashboard.html", runner))
 
+    fingerprints = split_fingerprints(local["project_root"])
     receipt: Dict[str, Any] = {
         "schema_version": 1,
         "kind": "gsim_run_receipt",
@@ -307,7 +359,9 @@ def run_gsim(
         "started_at": started.isoformat(timespec="seconds"),
         "result_path": result_path,
         "result_sha256": result_sha,
-        "input_fingerprint": input_fingerprint(local["project_root"]),
+        "input_fingerprint": fingerprints["input_fingerprint"],
+        "rtl_fingerprint": fingerprints["rtl_fingerprint"],
+        "dv_fingerprint": fingerprints["dv_fingerprint"],
         "review": review,
         "stdout_tail": _tail(executed.stdout),
         "stderr_tail": _tail(executed.stderr, 1000),

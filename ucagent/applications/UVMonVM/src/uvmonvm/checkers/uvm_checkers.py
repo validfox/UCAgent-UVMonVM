@@ -7,10 +7,11 @@ numbers.  No gate rewrites workspace files.
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any, Dict, List
 
-from ucagent import Checker
+from ucagent import Checker, remote_input_fingerprint
 
 from ..wrapper.result import (
     coverage_met,
@@ -45,7 +46,11 @@ class _UvmChecker(Checker):
         return (not issues), payload
 
     def _review(self, rel: str, issues: List[str]) -> Dict[str, Any]:
-        """Load and structurally review one receipt; append its issues and return it."""
+        """Load and structurally review one receipt; append its issues and return it.
+
+        Also performs the strong freshness check: the archived ``receipt.json`` next to the
+        result must carry an ``input_fingerprint`` equal to the current sources (RTL + dv).
+        """
         path = self._root() / rel
         if not path.is_file():
             issues.append(f"missing receipt: {rel}")
@@ -53,7 +58,33 @@ class _UvmChecker(Checker):
         review = review_receipt(path)
         if not review.get("ok"):
             issues.extend(f"{rel}: {item}" for item in review.get("issues", []))
+        self._fingerprint_issue(rel, issues)
         return review
+
+    def _fingerprint_issue(self, rel: str, issues: List[str]) -> None:
+        """Append a stale-receipt issue when receipt.json is missing or its fingerprint differs."""
+        meta_path = (self._root() / rel).parent / "receipt.json"
+        if not meta_path.is_file():
+            issues.append(f"{rel}: missing receipt.json (no input_fingerprint; rerun UvmRun)")
+            return
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            issues.append(f"{rel}: receipt.json is unreadable (no input_fingerprint; rerun UvmRun)")
+            return
+        recorded = str(meta.get("input_fingerprint") or "").strip() if isinstance(meta, dict) else ""
+        if not recorded:
+            issues.append(f"{rel}: receipt.json has no input_fingerprint (rerun UvmRun)")
+            return
+        try:
+            current = remote_input_fingerprint(str(self._root()))
+        except Exception:  # noqa: BLE001 - fingerprint failure must not mask other findings
+            return
+        if current and recorded != current:
+            issues.append(
+                f"{rel}: stale receipt - input_fingerprint differs from the current sources "
+                f"(receipt={recorded[:12]}, current={current[:12]}); rerun UvmRun after source changes"
+            )
 
 
 class _ReceiptChecker(_UvmChecker):

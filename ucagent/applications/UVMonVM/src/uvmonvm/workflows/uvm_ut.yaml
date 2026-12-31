@@ -23,6 +23,7 @@ tools:
   - ReplaceStringInFile
   - DeleteTextLines
   - UvmResult
+  - UvmRun
 write_dirs:
 - '{OUT}'
 - digital/dv
@@ -47,17 +48,28 @@ mission:
     system: '你负责 {DUT} 的 UVM 单元验证：工作区根目录就是项目根（digital/project.cshrc、digital/dv/…），
       文档写到 {OUT}（默认 ai-docs/）。先调用 CurrentTips 并读 guide_doc/ut_stages.md。
 
+      工具：gsim 只能在远端 VM 跑，统一用 UvmRun 工具（自动读 Web /remote/ 页保存的 ~/.ucagent/remote.json；
+      参数 mode/test/regr_list/group/block/cov/wave/clean/seed/receipt_name/save 见 guide_doc；block 名由用户指定）。
+      查看回执用 UvmResult。
+
+      目录语义（不确定直接问用户，不猜不造）：dv/etc/env.f=UVM 相关 package/interface；dv/etc/tb.f=testbench（tb_top 或非 UVM 文件）；
+      dv/etc/model.f（可选）=模型文件列表（模型在 dv/models/）；模块级 rtl/ 与 etc/rtl.f 为 RTL 与列表，没有 rtl.f 不要自建（可经 sim.setup 整理）。
+      没有 spec 时从 RTL 推导并在文档注明“规格来源：RTL 推导（warning）”；spec 放 {OUT}/inputs/。
+
       严格遵守：① 所有通过/失败/覆盖率数字只来自 gsim 的 result.json 回执与 latest_sim.log，不得编造或改写；
       ② 通过 = result.json status 为 pass（WARN 不算过）+ compile_ok/sim_done 为 true + 日志 UVM_ERROR=0、UVM_FATAL=0、test_done；
-      ③ 覆盖率达标 = coverage.overall_percent(SCORE)=100；④ 不改 RTL、不手改回执，回执由 gsim 产出后归档到 {OUT}/receipts/<name>/；
-      ⑤ 用 UvmResult 查看已有回执，不要凭记忆填写数字。每个阶段先 SetCurrentStageJournal 再 Complete。'
+      ③ 覆盖率达标 = coverage.overall_percent(SCORE) >= 100（硬门槛；未达标如实记录，不伪造、不擅自 waive）；
+      ④ 不改 RTL、不手改回执，回执由 UvmRun 归档到 {OUT}/receipts/<name>/（compile/smoke/case_run/coverage/final_regression，同名覆盖）；
+      ⑤ 回执的 input_fingerprint 必须与当前源码一致（改过任何 RTL/dv 文件后要重跑 UvmRun，否则 Checker 判 stale）；
+      ⑥ 每个阶段先 SetCurrentStageJournal 再 Complete。'
     skill_system: ''
 stage:
 - name: preflight
   desc: 盘点项目结构与输入
   task:
-  - 读取 guide_doc/ut_stages.md，检查工作区根目录下 digital/project.cshrc、digital/dv/sim.setup、digital/dv/script/grievous.py、digital/dv/uvc/_template/rename.csh 是否存在。
-  - 在 {OUT}/inputs_inventory.md 写“## 输入清单”：列出项目结构事实（文件存在性）与用户提供的验证目标/规格来源；缺少的输入写明缺什么，不要编造。
+  - 读取 guide_doc/ut_stages.md，检查工作区根目录下 digital/project.cshrc、digital/dv/sim.setup、digital/dv/script/grievous.py、digital/dv/uvc/_template/rename.csh 是否存在；看 digital/dv/etc/ 下 env.f / tb.f（model.f 可选）。
+  - 在 {OUT}/inputs_inventory.md 写“## 输入清单”：项目结构事实（文件存在性）、文件列表语义（env.f=UVM 相关 package/interface；tb.f=testbench/非 UVM 文件；model.f（可选）+ dv/models/）、规格来源（有 spec 写路径，约定放 {OUT}/inputs/；没有 spec 就写“未提供，从 RTL 推导（warning）”）。
+  - 目录结构有任何不确定（例如模块级 block、rtl.f）直接问用户，不要猜测、不要自建目录/文件。
   output_files:
   - '{OUT}/inputs_inventory.md'
   checker:
@@ -68,7 +80,7 @@ stage:
 - name: spec_analysis
   desc: 拆解规格为功能点与风险
   task:
-  - 通读用户规格与相关 RTL，在 {OUT}/spec_analysis.md 中以“## 功能点”逐条列 F-1、F-2… 功能点（每条一句可验证的行为）。
+  - 通读用户规格与相关 RTL（没有 spec 时从头读 RTL 推导，并在文档开头注明“规格来源：RTL 推导（无 spec，warning）”），在 {OUT}/spec_analysis.md 中以“## 功能点”逐条列 F-1、F-2… 功能点（每条一句可验证的行为）。
   - 以“## 风险”列出时序、边界、复位等风险点；不要留 TODO/待补充 之类占位。
   output_files:
   - '{OUT}/spec_analysis.md'
@@ -92,7 +104,8 @@ stage:
   desc: 从 UVC 模板生成验证环境与测试
   task:
   - 按 digital/dv/uvc/_template（含 rename.csh）生成 digital/dv/uvc/<name>_uvc/<name>_package.sv，替换所有模板名（不得残留 xwing）。
-  - 把 <name>_uvc 加入 digital/dv/etc/env.f；在 digital/dv/tests/<test>/<test>.sv 放下至少一个测试。
+  - 把 <name>_uvc 加入 digital/dv/etc/env.f；testbench 相关文件（tb_top 等非 UVM 文件）进 digital/dv/etc/tb.f；模型文件列表进 digital/dv/etc/model.f（可选，模型在 digital/dv/models/）；文件列表经 digital/dv/sim.setup 通知 gsim；在 digital/dv/tests/<test>/<test>.sv 放下至少一个测试。
+  - 模块级（block）由用户指定模块名；与 dv 平级的 rtl/ 放 RTL、etc/rtl.f 是 RTL 列表——若项目没有 rtl.f 不要自行创建，可用 sim.setup 整理。
   output_files:
   - digital/dv/uvc
   - digital/dv/etc/env.f
@@ -105,8 +118,8 @@ stage:
 - name: compile
   desc: 编译回执（gsim）
   task:
-  - 运行编译（gsim 单测会同时编译）并把 gsim 产出的 result.json 归档到 {OUT}/receipts/compile/result.json。
-  - 用 UvmResult(action='show', receipt='{OUT}/receipts/compile/result.json') 确认 compile_ok=true；compile_ok 不为 true 时修环境后重跑，不要手改回执。
+  - 用 UvmRun(mode='single', test='<smoke-test>', receipt_name='compile') 触发 gsim（编译随单测发生）；回执归档在 {OUT}/receipts/compile/{result.json, latest_sim.log, receipt.json}。
+  - 用 UvmResult(action='show', receipt='{OUT}/receipts/compile/result.json') 确认 review.ok 与 compile_ok=true；compile_ok 不为 true 时修环境后重跑 UvmRun，不要手改回执。
   output_files:
   - '{OUT}/receipts/compile/result.json'
   checker:
@@ -118,8 +131,9 @@ stage:
 - name: smoke
   desc: 冒烟单测通过（gsim -t）
   task:
-  - 用 gsim 跑冒烟单测并把 result.json 与 latest_sim.log 归档到 {OUT}/receipts/smoke/。
-  - 用 UvmResult 查看回执：status 必须是 pass（WARN 不算过）、compile_ok/sim_done 为 true、日志 UVM_ERROR=0/UVM_FATAL=0/test_done；否则按日志定位修复后重跑。
+  - 用 UvmRun(mode='single', test='<smoke-test>', receipt_name='smoke') 跑冒烟单测 → {OUT}/receipts/smoke/{result.json, latest_sim.log, receipt.json}。
+  - 用 UvmResult 查看回执：status 必须是 pass（WARN 不算过）、compile_ok/sim_done 为 true、日志 UVM_ERROR=0/UVM_FATAL=0/test_done；否则按日志定位修复后重跑 UvmRun。
+  - 回执的 input_fingerprint 必须与当前源码一致：改过任何 RTL/dv 文件后要重跑（否则 Checker 判 stale）。
   output_files:
   - '{OUT}/receipts/smoke/result.json'
   - '{OUT}/receipts/smoke/latest_sim.log'
@@ -154,8 +168,8 @@ stage:
 - name: case_run
   desc: 用例回归（gsim -r -g -cov -cm）
   task:
-  - 用 gsim 跑用例回归并把 result.json 归档到 {OUT}/receipts/case_run/result.json；用 UvmResult 确认 status=pass、summary 与 tests 一致。
-  - 有 warn/error 时读 result.json 的 tests[] 与日志定位，修复后重跑。
+  - 用 UvmRun(mode='regression', regr_list='<list>', group='<group>', cov=True, receipt_name='case_run') 跑用例回归；group 必须与 digital/dv/regr/<list> 的分组一致。
+  - 用 UvmResult 确认 status=pass、summary 与 tests 一致；有 warn/error 时读 result.json 的 tests[] 与日志定位，修复后重跑 UvmRun。
   output_files:
   - '{OUT}/receipts/case_run/result.json'
   checker:
@@ -165,9 +179,10 @@ stage:
       output_dir: '{OUT}'
       receipt: '{OUT}/receipts/case_run/result.json'
 - name: coverage_closure
-  desc: 覆盖率闭环（overall_percent=100）
+  desc: 覆盖率闭环（overall_percent=100，硬门槛）
   task:
-  - 读覆盖回归回执 {OUT}/receipts/coverage/result.json 的 coverage.overall_percent 与 metrics；未达 overall_percent(SCORE)=100 时分析缺口并补用例/换种子后重跑，直到达标。
+  - 用 UvmRun(mode='regression', regr_list='<list>', group='<group>', cov=True, receipt_name='coverage') 跑覆盖回归；读 {OUT}/receipts/coverage/result.json 的 coverage.overall_percent 与 metrics。
+  - 未达 overall_percent(SCORE)>=100 时分析缺口并补用例/换种子后重跑 UvmRun；仍无法达标就如实说明（不要伪造数字，不要自行 waive）。
   - 在 {OUT}/coverage_review.md 的“## 缺口”写明缺口分析，并原样重述回执的 overall_percent 数值（保留两位小数）。
   output_files:
   - '{OUT}/coverage_review.md'
@@ -182,8 +197,8 @@ stage:
 - name: final_regression
   desc: 最终全量回归
   task:
-  - 用 gsim 跑全量回归（-r <list> -g <group> -cov -cm），把 result.json 归档到 {OUT}/receipts/final_regression/result.json。
-  - 用 UvmResult 确认 status=pass、tests 非空、coverage 达标（overall_percent=100）。
+  - 用 UvmRun(mode='regression', regr_list='<list>', group='<group>', cov=True, receipt_name='final_regression') 跑全量回归，回执在 {OUT}/receipts/final_regression/。
+  - 用 UvmResult 确认 status=pass、tests 非空、coverage 达标（overall_percent>=100）；回执指纹须与当前源码一致（改了任何文件要重跑 UvmRun）。
   output_files:
   - '{OUT}/receipts/final_regression/result.json'
   checker:
@@ -196,7 +211,7 @@ stage:
 - name: delivery
   desc: 交付报告
   task:
-  - 在 {OUT}/delivery_report.md 写“## 结论”，汇总通过/未通过项；数字必须与 final_regression 回执一致（overall_percent 两位小数、pass/total）。
+  - 在 {OUT}/delivery_report.md 写“## 结论”，汇总通过/未通过项；数字必须与 final_regression 回执一致（overall_percent 两位小数、pass/total）；未达标就如实写“未达标（overall_percent=xx.xx < 100），待用户 waiver/exclude”，不要改写回执。
   output_files:
   - '{OUT}/delivery_report.md'
   checker:

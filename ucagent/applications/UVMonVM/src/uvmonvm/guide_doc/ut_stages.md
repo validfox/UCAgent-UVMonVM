@@ -1,14 +1,44 @@
-# uvmonvm:uvm-ut 阶段指南（P2 骨架）
+# uvmonvm:uvm-ut 阶段指南（P3）
 
 工作区根目录 = 项目根（adopt 模式）：`digital/project.cshrc`、`digital/dv/...`。交付文档写 `{OUT}`（默认 `ai-docs/`）。
 
+## 目录与文件列表（项目约定，作者 2026-12-31 澄清）
+
+- `digital/dv/etc/env.f`：**UVM 相关**的 package / interface 等；新增 UVC（`<name>_package.sv`）必须加进去。
+- `digital/dv/etc/tb.f`：**testbench** 相关文件（`tb_top` 或其他非 UVM 文件）。
+- `digital/dv/etc/model.f`（可选）：模型文件列表；模型文件本身在 `digital/dv/models/`。
+- 以上文件列表经 `digital/dv/sim.setup`（`DESIGN_FILES` / `DV_FILES` / `MODEL_FILES` 等）通知 gsim。
+- **模块级**（block 名由**用户指定**）：与 `dv` 平级的 `rtl/` 放真实 RTL 文件，与 `dv` 平级的 `etc/` 一般放 `rtl.f`（RTL 文件列表）。**项目没有 `rtl.f` 时不要自己创建**，可以通过 `sim.setup` 整理给验证使用。
+- **对目录结构有任何不确定：不要猜测、不要创造，直接问用户。**
+- mcuplus 没有 spec/testplan 目录：不影响工作流——`spec` 作为输入放 `{OUT}/inputs/`（或用户给的路径），其余文档一律写 `{OUT}`。
+
+## spec 输入
+
+- 有 spec：放 `{OUT}/inputs/`（或用户指定路径），在 `{OUT}/inputs_inventory.md` 的“## 输入清单”里写清来源路径。
+- **没有 spec：允许从 RTL 推导，但要标 warning**——在 `inputs_inventory.md` 与 `spec_analysis.md` 里写明“规格来源：RTL 推导（无 spec，warning）”。
+
+## 工具
+
+### UvmRun（在远端 VM 上跑 gsim，自动归档回执）
+
+- 参数：`mode`（`single`｜`regression`）、`test`（single 必填）、`regr_list`/`group`（regression 必填，`group` 要与 `digital/dv/regr/<list>` 的分组一致）、`block`（模块级目录名，由用户指定；空=顶层）、`cov`（`-cov -cm`）、`wave`（`-w`）、`clean`（`-c`）、`seed`（`-s`）、`timeout_s`（默认 1200）、`receipt_name`（`compile`｜`smoke`｜`case_run`｜`coverage`｜`final_regression`；缺省 single→`smoke`，regression→`case_run`）、`save`（默认 true）。
+- 值不得以 `-` 开头。配置来自 Web `/remote/` 页保存的 `~/.ucagent/remote.json`；`linux_path` 缺省 `/home/<host 用户>/projects/<PRJ_NAME>`。
+- 回执写到 `{OUT}/receipts/<receipt_name>/`：`result.json`、`latest_sim.log`（有则）、`grievous.log`（有则）、`receipt.json`（含 `run_id`、`input_fingerprint`、`rtl_fingerprint`、`dv_fingerprint`）。**同名覆盖**（重跑前会清掉该目录旧回执文件，失败不会留旧回执）。
+- 示例：`UvmRun(mode='single', test='hello_world', receipt_name='smoke')`；`UvmRun(mode='regression', regr_list='ai.lst', group='A', cov=True, receipt_name='case_run')`。
+- 返回：`{ok, run_id, receipt, result_review{ok,issues,warnings,summary}, stdout_tail, ...}`；失败带 `error_code/error/next_action`。
+
+### UvmResult（只读查看回执）
+
+- `UvmResult(action='list')`：列出 `{OUT}/receipts/**/result.json`，每项带 `kind/status/coverage/run_id/created_at/stale`。
+- `UvmResult(action='show', receipt='{OUT}/receipts/smoke/result.json')`：结构复核（issues/warnings）+ 摘要 + `receipt_meta`（run_id/args/fingerprints…）+ `stale`。
+- 它只读，不重跑 gsim，不决定通过与否（通过与否由阶段 Checker 判）。
+
 ## 回执与判定（唯一数字来源）
 
-- gsim 每次运行产出 `result.json`（schema v1）。把它（连同同目录的 `latest_sim.log` / `grievous.log`）归档到 `{OUT}/receipts/<name>/`：
-  `compile`、`smoke`、`case_run`、`coverage`、`final_regression`。
 - 通过判定：`status == "pass"`（`warn`/`error` 不算过）且 `compile_ok=true`、`sim_done=true`；并从 `latest_sim.log` 核对 `UVM_ERROR=0`、`UVM_FATAL=0`、出现 `TEST_DONE`/`test_done`。
-- 覆盖率达标：`coverage.enabled=true` 且 `coverage.overall_percent(SCORE) >= 100`。
-- 用 `UvmResult(action='list')` 看全部回执；`UvmResult(action='show', receipt='{OUT}/receipts/smoke/result.json')` 看结构复核与摘要。不手改回执。
+- 覆盖率达标：`coverage.enabled=true` 且 `coverage.overall_percent(SCORE) >= 100`（**硬门槛**；未达标如实记录，不要伪造数字，不要自行 waive——waiver/exclude 机制暂为 TODO）。
+- **指纹 stale 强校验**：回执目录里的 `receipt.json` 必须存在且 `input_fingerprint` 与当前源码（RTL + dv 验证代码，经 `sim.setup`/`project.cshrc`）一致；**改了任何 RTL/dv 文件后必须重跑 UvmRun**，否则 Checker 报 “stale receipt … rerun UvmRun”。
+- 不手改回执。
 
 ## 阶段
 
@@ -17,20 +47,20 @@
 | 1 | preflight | `{OUT}/inputs_inventory.md` | `UvmPreflightChecker`：`project.cshrc`/`sim.setup`/`grievous.py`/`uvc/_template/rename.csh` 存在；清单有 `## 输入清单` |
 | 2 | spec_analysis | `{OUT}/spec_analysis.md` | `UvmSpecChecker`：`## 功能点` 有 F-* 编号、`## 风险` |
 | 3 | verification_plan | `{OUT}/verification_plan.md` | `UvmPlanChecker`：TP-*、CG-*，每个 F-* 在计划中被引用 |
-| 4 | env_generate | `digital/dv/uvc/<name>_uvc/`、`etc/env.f`、`tests/` | `UvmTemplateChecker`：模板派生、无 `xwing` 残留、env.f 引用、test 存在 |
-| 5 | compile | `{OUT}/receipts/compile/result.json` | `UvmCompileChecker`：回执合法且 `compile_ok=true` |
-| 6 | smoke | `{OUT}/receipts/smoke/result.json` + `latest_sim.log` | `UvmSmokeChecker`：pass/compile_ok/sim_done/UVM_ERROR=FATAL=0/test_done |
+| 4 | env_generate | `digital/dv/uvc/<name>_uvc/`、`etc/{env,tb,model}.f`、`tests/` | `UvmTemplateChecker`：模板派生、无 `xwing` 残留、env.f 引用、test 存在 |
+| 5 | compile | `{OUT}/receipts/compile/` | `UvmCompileChecker`：回执合法 + 指纹一致 + `compile_ok=true` |
+| 6 | smoke | `{OUT}/receipts/smoke/` | `UvmSmokeChecker`：pass/compile_ok/sim_done/UVM_ERROR=FATAL=0/test_done + 指纹一致 |
 | 7 | case_plan | `{OUT}/test_plan.md` | `UvmCasePlanChecker`：`## 用例清单` 有 TC-* |
 | 8 | case_write | `digital/dv/tests/<t>/<t>.sv` | `UvmCaseWriteChecker`：非空、有 class、无占位 |
-| 9 | case_run | `{OUT}/receipts/case_run/result.json` | `UvmCaseRunChecker`：回归回执合法且 pass |
-| 10 | coverage_closure | `{OUT}/coverage_review.md` + `{OUT}/receipts/coverage/result.json` | `UvmCoverageChecker`：overall_percent(SCORE)≥100，文档重述该数值 |
-| 11 | final_regression | `{OUT}/receipts/final_regression/result.json` | `UvmFinalRegressionChecker`：pass 且覆盖达标 |
-| 12 | delivery | `{OUT}/delivery_report.md` | `UvmDeliveryChecker`：`## 结论`、数字与最终回执一致 |
+| 9 | case_run | `{OUT}/receipts/case_run/` | `UvmCaseRunChecker`：回归回执合法、pass、指纹一致 |
+| 10 | coverage_closure | `{OUT}/coverage_review.md` + `{OUT}/receipts/coverage/` | `UvmCoverageChecker`：overall_percent(SCORE)≥100、指纹一致，文档重述该数值 |
+| 11 | final_regression | `{OUT}/receipts/final_regression/` | `UvmFinalRegressionChecker`：pass、覆盖达标、指纹一致 |
+| 12 | delivery | `{OUT}/delivery_report.md` | `UvmDeliveryChecker`：`## 结论`、数字与最终回执一致、指纹一致 |
 
-## 已知限制（P2）
+## 待办 / 限制
 
-- `UvmRun`（远端 SSH 调 gsim）尚未接入，P3 实现；本阶段回执由测试/样例提供。
-- `tests[]` 可能按完成顺序排列（gsim 现状），Checker 只给 warning。
-- 回执指纹（源码哈希绑定）留到 P3。
+- **waiver / exclude 机制 = TODO**：覆盖率未达 100 时如何豁免（VCS vdCov/urg 风格 exclude 文件，或文档级 waiver + human check）后续阶段再定；目前硬门槛未达标就如实记录为未达标。
+- `tests[]` 可能按完成顺序排列（gsim 现状），仅 warning。
+- `UvmRun` 远端依赖 Web `/remote/` 页的配置（`~/.ucagent/remote.json`）。
 
 > AI生成
