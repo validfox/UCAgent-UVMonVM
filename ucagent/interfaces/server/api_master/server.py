@@ -35,8 +35,6 @@ from ucagent.util.workspace_archive import create_workspace_archive, extract_wor
 
 from ucagent.interfaces.server.api_master.common import (
     HTTPException,
-    _CONTAINER_LAUNCH_MODES,
-    _K8S_JOB_STATUS_JSONPATH,
     _LAUNCH_CLEANUP_INTERVAL_SECONDS,
     _as_bool,
     _config_default_env_bool_literals,
@@ -831,101 +829,7 @@ class MasterApiServer(
                 pass
 
     def _cluster_alive_status(self, task: Dict[str, Any]) -> Tuple[bool, Optional[int], str]:
-        mode = task.get("launch_mode", "process")
-        cluster = task.get("cluster") or {}
-        name = str(cluster.get("name") or "").strip()
-        if mode == "docker":
-            if not name:
-                return False, None, "missing docker container name"
-            if not self._docker_cli_available():
-                try:
-                    container = self._docker_sdk_client().containers.get(name)
-                    container.reload()
-                    state = container.attrs.get("State") or {}
-                    running = bool(state.get("Running"))
-                    exit_code = state.get("ExitCode")
-                    return running, int(exit_code) if exit_code is not None else None, str(state.get("Status") or "")
-                except Exception as exc:
-                    return False, None, str(exc)
-            code, stdout, stderr = self._run_control_command(
-                ["docker", "inspect", "-f", "{{.State.Running}} {{.State.ExitCode}}", name],
-                timeout=3.0,
-            )
-            if code != 0:
-                return False, None, (stderr or stdout).strip()
-            parts = stdout.strip().split()
-            running = bool(parts and parts[0].lower() == "true")
-            exit_code = None
-            if len(parts) > 1:
-                try:
-                    exit_code = int(parts[1])
-                except ValueError:
-                    exit_code = None
-            return running, exit_code, stdout.strip()
-        if mode == "docker_swarm":
-            if not name:
-                return False, None, "missing docker service name"
-            if not self._docker_cli_available():
-                try:
-                    service = self._docker_sdk_client().services.get(name)
-                    tasks = service.tasks()
-                    states = [str(((item.get("Status") or {}).get("State")) or "").lower() for item in tasks]
-                    detail = ", ".join(states)
-                    if any(state in {"running", "preparing", "starting", "pending", "assigned"} for state in states):
-                        return True, None, detail
-                    if any(state in {"failed", "rejected"} for state in states):
-                        return False, 1, detail
-                    if any(state in {"complete", "shutdown"} for state in states):
-                        return False, 0, detail
-                    return False, None, detail
-                except Exception as exc:
-                    return False, None, str(exc)
-            code, stdout, stderr = self._run_control_command(
-                ["docker", "service", "ps", name, "--no-trunc", "--format", "{{.CurrentState}}"],
-                timeout=3.0,
-            )
-            if code != 0:
-                return False, None, (stderr or stdout).strip()
-            current = stdout.strip().lower()
-            if "running" in current or "preparing" in current or "starting" in current:
-                return True, None, stdout.strip()
-            if "complete" in current or "shutdown" in current:
-                return False, 0, stdout.strip()
-            if "failed" in current or "rejected" in current:
-                return False, 1, stdout.strip()
-            return False, None, stdout.strip()
-        if mode == "k8s":
-            if not name:
-                return False, None, "missing Kubernetes job name"
-            namespace = str(cluster.get("namespace") or self._launch_cluster_config()["k8s_namespace"])
-            if not self._k8s_cli_available():
-                try:
-                    _k8s_client, _core = self._k8s_sdk_clients()
-                    job = _k8s_client.BatchV1Api().read_namespaced_job(name=name, namespace=namespace)
-                    status = job.status
-                    return self._cluster_job_status(
-                        self._int_or_zero(status.active if status else 0),
-                        self._int_or_zero(status.succeeded if status else 0),
-                        self._int_or_zero(status.failed if status else 0),
-                    )
-                except Exception as exc:
-                    return False, None, str(exc)
-            code, stdout, stderr = self._run_control_command(
-                [
-                    "kubectl", "get", "job", name,
-                    "-n", namespace,
-                    "-o", f"jsonpath={_K8S_JOB_STATUS_JSONPATH}",
-                ],
-                timeout=4.0,
-            )
-            if code != 0:
-                return False, None, (stderr or stdout).strip()
-            parts = stdout.strip().split()
-            return self._cluster_job_status(
-                self._int_or_zero(parts[0] if len(parts) > 0 else 0),
-                self._int_or_zero(parts[1] if len(parts) > 1 else 0),
-                self._int_or_zero(parts[2] if len(parts) > 2 else 0),
-            )
+        """Cluster launch modes are no longer supported: every task runs as a local process."""
         return False, None, ""
 
     def _flush_task_runtime_logs(self, task_id: str) -> None:
@@ -992,23 +896,8 @@ class MasterApiServer(
         except Exception:
             return False
 
-    def _task_swarm_service_base_url(self, task: Dict[str, Any], svc: Dict[str, Any]) -> str:
-        if task.get("launch_mode") != "docker_swarm":
-            return ""
-        cluster = task.get("cluster") or {}
-        name = str(cluster.get("name") or "").strip()
-        if not name:
-            return ""
-        try:
-            port = int(svc.get("port"))
-        except (TypeError, ValueError):
-            return ""
-        return f"http://{name}:{port}"
-
     def _task_service_base_url(self, task: Dict[str, Any], svc: Dict[str, Any]) -> str:
-        base = self._task_swarm_service_base_url(task, svc)
-        if not base:
-            base = str(svc.get("base_url_internal") or svc.get("tcp_url") or "").strip()
+        base = str(svc.get("base_url_internal") or svc.get("tcp_url") or "").strip()
         if not base and svc.get("host") and svc.get("port"):
             base = f"{svc['host']}:{svc['port']}"
         if base and not base.startswith("http"):
@@ -1086,8 +975,7 @@ class MasterApiServer(
             reported_cmd_api = {"tcp_url": cmd_api_tcp}
             if task.get("cmd_api", {}).get("port") == 0:
                 reported_cmd_api["port"] = urlsplit(cmd_api_tcp).port
-            if task.get("launch_mode") != "docker_swarm":
-                reported_cmd_api["base_url_internal"] = cmd_api_tcp
+            reported_cmd_api["base_url_internal"] = cmd_api_tcp
             merged_cmd_api = _merge_runtime_service_info(task.get("cmd_api"), reported_cmd_api)
             if merged_cmd_api != (task.get("cmd_api") or {}):
                 task["cmd_api"] = merged_cmd_api
@@ -1145,13 +1033,7 @@ class MasterApiServer(
                     task.get("process_status") == "starting"
                     and not task.get("started_at")
                     and not task.get("finished_at")
-                    and (
-                        (launch_mode == "process" and not runtime and not pid)
-                        or (
-                            launch_mode in _CONTAINER_LAUNCH_MODES
-                            and not str((task.get("cluster") or {}).get("name") or "").strip()
-                        )
-                    )
+                    and launch_mode == "process" and not runtime and not pid
                 ):
                     continue
 
@@ -1159,15 +1041,7 @@ class MasterApiServer(
                 runtime_exit_detected = False
                 cluster_state_unknown = False
                 exit_code = task.get("exit_code")
-                if launch_mode in _CONTAINER_LAUNCH_MODES:
-                    alive, cluster_exit_code, _cluster_detail = self._cluster_alive_status(task)
-                    if cluster_exit_code is not None:
-                        exit_code = cluster_exit_code
-                    cluster_state_unknown = not alive and cluster_exit_code is None
-                    runtime_exit_detected = not alive and cluster_exit_code is not None
-                    if launch_mode == "k8s" and alive:
-                        self._start_k8s_port_forwards(task)
-                elif runtime and runtime.get("process") is not None:
+                if runtime and runtime.get("process") is not None:
                     code = runtime["process"].poll()
                     alive = code is None
                     if code is not None:
@@ -1209,15 +1083,6 @@ class MasterApiServer(
                             if task["process_status"] == "stopping" or exit_code in (None, 0)
                             else "failed"
                         )
-                        if launch_mode == "docker_swarm" and not task.get("cluster_debug_logged"):
-                            cluster_name = str((task.get("cluster") or {}).get("name") or "").strip()
-                            detail = self._docker_swarm_task_detail(cluster_name)
-                            if detail:
-                                self._append_task_log(
-                                    task["stderr_log_path"],
-                                    f"Docker Swarm task detail for {cluster_name}:\n{detail}",
-                                )
-                            task["cluster_debug_logged"] = True
                         self._mark_task_services_stopped(task)
                         self._close_task_runtime(task_id)
                         self._mark_dirty()
@@ -1340,7 +1205,7 @@ class MasterApiServer(
                                        else item.plugin.name for item in applications]
         enabled_launch_modes = self._enabled_launch_modes()
         if "launch_type" in req or "runtime" in req:
-            raise ValueError("Select the executor with launch_mode: process, docker, docker_swarm or k8s")
+            raise ValueError("Select the executor with launch_mode: process")
         requested_launch_mode = req.get("launch_mode")
         if isinstance(requested_launch_mode, (list, tuple, set)):
             requested_launch_mode = next(iter(requested_launch_mode), None)
@@ -1677,38 +1542,15 @@ class MasterApiServer(
             req["web_console_capture_path"] = task["web_console_log_path"]
 
         master_host_for_task = ""
-        if launch_mode in {"docker", "docker_swarm"}:
-            network = str(self._launch_cluster_config().get("docker_network") or "").strip()
-            network_master_host = self._prepare_docker_task_network(launch_mode, network, task)
-            if launch_mode == "docker" and network_master_host:
-                master_host_for_task = network_master_host
-            self._append_docker_connectivity_debug(
-                task,
-                launch_mode,
-                master_host_for_task,
-                cmd_api,
-                terminal_api,
-                web_console,
-            )
 
         resolved_command, env = self._build_ucagent_command(req, prepared, cmd_api, master_host_for_task)
         task["resolved_command"] = resolved_command
         task["process_status"] = "starting"
         try:
-            if launch_mode == "process":
-                proc = self._start_task_process(task, env)
-                task["pid"] = proc.pid
-            elif launch_mode == "docker":
-                self._start_task_docker(task, env, prepared, cmd_api, terminal_api, web_console, master_host_for_task)
-                proc = None
-            elif launch_mode == "docker_swarm":
-                self._start_task_docker_swarm(task, env, prepared, cmd_api, terminal_api, web_console)
-                proc = None
-            elif launch_mode == "k8s":
-                self._start_task_k8s(task, env, prepared, cmd_api, terminal_api, web_console)
-                proc = None
-            else:
+            if launch_mode != "process":
                 raise ValueError(f"Unsupported launch mode '{launch_mode}'")
+            proc = self._start_task_process(task, env)
+            task["pid"] = proc.pid
         except Exception as exc:
             task["process_status"] = "failed"
             task["exit_code"] = task.get("exit_code")
@@ -1733,59 +1575,11 @@ class MasterApiServer(
             if not task["terminal_api"].get("enabled"):
                 task["terminal_api"]["status"] = "stopped"
         self._mark_workspace_launched(workspace_id, task["task_id"])
-        if launch_mode == "docker_swarm":
-            cleaned = self._cleanup_stale_swarm_services()
-            if cleaned:
-                _master_log(f"Cleaned {cleaned} stale Docker Swarm service(s)")
         self._mark_dirty()
         return task
 
     def _terminate_task(self, task: Dict[str, Any], force: bool = False) -> None:
         launch_mode = task.get("launch_mode", "process")
-        if launch_mode == "docker":
-            name = str((task.get("cluster") or {}).get("name") or "").strip()
-            if name:
-                if self._docker_cli_available():
-                    cmd = ["docker", "rm", "-f", name] if force else ["docker", "stop", name]
-                    self._run_control_command(cmd, timeout=15.0)
-                else:
-                    try:
-                        container = self._docker_sdk_client().containers.get(name)
-                        if force:
-                            container.remove(force=True)
-                        else:
-                            container.stop(timeout=15)
-                    except Exception as exc:
-                        self._append_task_log(task["stderr_log_path"], f"Failed to stop Docker container via SDK: {exc}")
-            return
-        if launch_mode == "docker_swarm":
-            name = str((task.get("cluster") or {}).get("name") or "").strip()
-            if name:
-                self._remove_docker_swarm_service(name, task, reason="task stop requested")
-            return
-        if launch_mode == "k8s":
-            cluster = task.get("cluster") or {}
-            name = str(cluster.get("name") or "").strip()
-            namespace = str(cluster.get("namespace") or self._launch_cluster_config()["k8s_namespace"])
-            if name:
-                grace = "0" if force else "30"
-                if self._k8s_cli_available():
-                    self._run_control_command(
-                        ["kubectl", "delete", "job", name, "-n", namespace, "--grace-period", grace, "--ignore-not-found=true"],
-                        timeout=20.0,
-                    )
-                else:
-                    try:
-                        _k8s_client, _core = self._k8s_sdk_clients()
-                        body = _k8s_client.V1DeleteOptions(
-                            grace_period_seconds=int(grace),
-                            propagation_policy="Background",
-                        )
-                        _k8s_client.BatchV1Api().delete_namespaced_job(name=name, namespace=namespace, body=body)
-                    except Exception as exc:
-                        self._append_task_log(task["stderr_log_path"], f"Failed to delete Kubernetes job via SDK: {exc}")
-            self._close_task_runtime(task["task_id"], join_timeout=1.0)
-            return
         pid = task.get("pid")
         if not pid:
             return

@@ -46,7 +46,7 @@ remote:
 launch:
   file_browser_roots: []              # additional DUT browse roots alongside UCAgent/examples
   default_args:
-    launch_mode: ["process"]          # full support: ["process", "docker", "docker_swarm", "k8s"]
+    launch_mode: ["process"]          # only "process" is supported (cluster launch modes removed)
     stream_output: true               # -s flag
     human: true                       # -hm flag
     tui: true                         # --tui flag
@@ -66,20 +66,8 @@ launch:
       "*": "{WORKSPACE}"
     extra_args: []                    # additional CLI arguments
   cluster:
-    image: "ghcr.nju.edu.cn/xs-mlvp/ucagent:latest" # container image used by docker, docker_swarm, and k8s launch modes
-    container_command: "ucagent"                    # command inside the image; local python/cli prefix is replaced with this command
     master_ip:                                      # master address used by launched tasks (launch_mode is process-only)
       - process: "127.0.0.1"
-    docker_network: "ucagent_net"
-    docker_extra_args: ["--rm"]
-    swarm_extra_args: []
-    k8s_namespace: "default"
-    k8s_image_pull_policy: "IfNotPresent"
-    k8s_service_account: ""
-    k8s_node_selector: {}
-    k8s_tolerations: []
-    k8s_resources: {}
-    extra_mounts: []                  # optional bind mounts, e.g. [{source: /host/path, target: /container/path}]
   default_env:
     - "OPENAI_MODEL"
     - "OPENAI_API_KEY"

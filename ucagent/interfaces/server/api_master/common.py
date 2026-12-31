@@ -44,38 +44,9 @@ _TEXT_EXTS = {
 _LAUNCH_CLEANUP_INTERVAL_SECONDS = 30
 _PROXY_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"]
 _LAUNCH_MODES = ("process",)
-_LAUNCH_MODE_LABELS = {
-    "process": "Process",
-    "docker": "Docker",
-    "docker_swarm": "Docker Swarm",
-    "k8s": "Kubernetes",
-}
+_LAUNCH_MODE_LABELS = {"process": "Process"}
 _CONTAINER_LAUNCH_MODES = set()
 
-_MASTER_SOURCE_CONTAINER_PATH = "/UCAgent"
-_K8S_JOB_STATUS_JSONPATH = "{.status.active} {.status.succeeded} {.status.failed}"
-_SWARM_SERVICE_PREFIX = "ucagent-"
-_SWARM_SERVICE_RETENTION_SECONDS = 3600
-_SWARM_SERVICE_RUNNING_STATES = {
-    "new",
-    "pending",
-    "assigned",
-    "accepted",
-    "ready",
-    "preparing",
-    "starting",
-    "running",
-}
-_SWARM_SERVICE_EXITED_STATES = {
-    "complete",
-    "completed",
-    "shutdown",
-    "failed",
-    "rejected",
-    "orphaned",
-    "remove",
-    "removed",
-}
 
 
 def _strip_ansi(text: str) -> str:
@@ -109,67 +80,6 @@ def _as_bool(value: Any, default: bool = False) -> bool:
     if raw in {"0", "false", "no", "n", "off"}:
         return False
     return default
-
-
-def _parse_docker_timestamp(value: Any) -> float:
-    raw = str(value or "").strip()
-    if not raw:
-        return 0.0
-    if raw.endswith("Z"):
-        raw = raw[:-1] + "+00:00"
-    match = re.match(r"^(.*\.\d{6})\d+([+-]\d\d:\d\d)$", raw)
-    if match:
-        raw = match.group(1) + match.group(2)
-    try:
-        dt = datetime.fromisoformat(raw)
-    except ValueError:
-        return 0.0
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt.timestamp()
-
-
-def _parse_docker_relative_age(value: Any) -> float:
-    text = str(value or "").strip().lower()
-    if "ago" not in text:
-        return -1.0
-    if "less than a second ago" in text:
-        return 0.0
-    units = {
-        "second": 1.0,
-        "sec": 1.0,
-        "minute": 60.0,
-        "min": 60.0,
-        "hour": 3600.0,
-        "day": 86400.0,
-        "week": 604800.0,
-        "month": 2592000.0,
-        "year": 31536000.0,
-    }
-    match = re.search(
-        r"(?:about|around|over|almost)?\s*(?:an?|one|\d+)\s+"
-        r"(second|sec|minute|min|hour|day|week|month|year)s?\s+ago",
-        text,
-    )
-    if not match:
-        return -1.0
-    raw_amount = re.search(r"(?:about|around|over|almost)?\s*(an?|one|\d+)\s+", match.group(0))
-    amount_text = raw_amount.group(1) if raw_amount else "1"
-    if amount_text in {"a", "an", "one"}:
-        amount = 1.0
-    else:
-        try:
-            amount = float(amount_text)
-        except ValueError:
-            amount = 1.0
-    return amount * units.get(match.group(1), 0.0)
-
-
-def _swarm_task_id_from_service_name(name: str) -> str:
-    name = str(name or "").strip()
-    if name.startswith(_SWARM_SERVICE_PREFIX):
-        return name[len(_SWARM_SERVICE_PREFIX):]
-    return ""
 
 
 def _tail_file(path: str, max_lines: int = 200) -> str:
