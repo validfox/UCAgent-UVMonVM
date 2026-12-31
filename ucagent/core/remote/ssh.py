@@ -100,9 +100,15 @@ def run_remote(config: Dict[str, Any], script: str, timeout: float = 60.0) -> Ex
     argv = build_ssh_command(config, script)
     started = time.monotonic()
     try:
+        # Feed an explicitly closed stdin pipe.  Windows OpenSSH with
+        # stdin=DEVNULL does not deliver EOF to the remote command, and URG's
+        # parallel merge ends with ``more ./final_results.log`` which then
+        # blocks until the SSH channel closes (regression appears to hang
+        # ~3-4 min until the master console is closed).  A closed pipe sends
+        # CHANNEL_EOF immediately, so ``more`` exits at once.
         proc = subprocess.run(
-            argv, capture_output=True, text=True, encoding="utf-8",
-            errors="replace", timeout=timeout,
+            argv, input="", capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=timeout,
         )
     except FileNotFoundError as error:  # pragma: no cover - platform dependent
         raise RemoteError("ssh client not found on PATH (install Windows OpenSSH Client)") from error
