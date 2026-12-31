@@ -3422,26 +3422,6 @@
       "review_scope": "migrate_dependency_or_documentation"
     },
     {
-      "path": "tests/test_api_xpra.py",
-      "markers": [
-        "pdb_attribute",
-        "pdb_mention",
-        "pdb_service"
-      ],
-      "kind": "test",
-      "review_scope": "migrate_dependency_or_documentation"
-    },
-    {
-      "path": "tests/test_api_xpra_full_runtime.py",
-      "markers": [
-        "legacy_http",
-        "pdb_mention",
-        "business_command"
-      ],
-      "kind": "test",
-      "review_scope": "migrate_dependency_or_documentation"
-    },
-    {
       "path": "tests/test_cli_argument_dependencies.py",
       "markers": [
         "pdb_attribute",
@@ -3728,23 +3708,6 @@
       "review_scope": "inspect_command_usage"
     },
     {
-      "path": "tests/test_surfer_metadata_browser.py",
-      "markers": [
-        "pdb_service"
-      ],
-      "kind": "test",
-      "review_scope": "migrate_dependency_or_documentation"
-    },
-    {
-      "path": "tests/test_surfer_server_integration.py",
-      "markers": [
-        "pdb_service",
-        "pdb_mention"
-      ],
-      "kind": "test",
-      "review_scope": "migrate_dependency_or_documentation"
-    },
-    {
       "path": "tests/test_task_panel.py",
       "markers": [
         "business_command"
@@ -3789,25 +3752,6 @@
       "review_note": "Retained filename tests registry tool invocation and owned operations."
     },
     {
-      "path": "tests/test_waveform_routes.py",
-      "markers": [
-        "pdb_service",
-        "pdb_attribute",
-        "pdb_mention"
-      ],
-      "kind": "test",
-      "review_scope": "migrate_dependency_or_documentation"
-    },
-    {
-      "path": "tests/test_waveform_xpra_runtime.py",
-      "markers": [
-        "pdb_service",
-        "pdb_mention"
-      ],
-      "kind": "test",
-      "review_scope": "migrate_dependency_or_documentation"
-    },
-    {
       "path": "tests/test_workspace_access.py",
       "markers": [
         "business_command"
@@ -3843,76 +3787,6 @@
       "kind": "source_or_configuration",
       "review_scope": "inspect_command_usage",
       "review_note": "Lazy public exports include the template renderer, not a debugger command."
-    },
-    {
-      "path": "ucagent/applications/DesignWithPPA/Makefile",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "ucagent/applications/DesignWithPPA/src/design_with_ppa/checkers/ppa_iteration.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage",
-      "review_note": "changed_files describes plugin iteration evidence, not a runtime command."
-    },
-    {
-      "path": "ucagent/applications/DesignWithPPA/src/design_with_ppa/optimization_log.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage",
-      "review_note": "changed_files is an optimization log data field."
-    },
-    {
-      "path": "ucagent/applications/DesignWithPPA/src/design_with_ppa/ppa/dashboard.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage",
-      "review_note": "Dashboard documentation references the current tool_invoke command."
-    },
-    {
-      "path": "ucagent/applications/DesignWithPPA/src/design_with_ppa/ppa/tool.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "ucagent/applications/DesignWithPPA/src/design_with_ppa/repo/validation.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "inspect_command_usage",
-      "review_note": "changed_files represents repository validation evidence."
-    },
-    {
-      "path": "ucagent/applications/DesignWithPPA/tests/test_optimization_log.py",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "test",
-      "review_scope": "inspect_command_usage",
-      "review_note": "Tests validate the changed_files optimization log data field."
-    },
-    {
-      "path": "ucagent/applications/RTL2Spec/docs/reference.md",
-      "markers": [
-        "business_command"
-      ],
-      "kind": "documentation",
-      "review_scope": "inspect_command_usage",
-      "review_note": "cmd_timeout is a shared downstream configuration key, not debugger control."
     },
     {
       "path": "ucagent/core/agent/execution.py",
@@ -4095,24 +3969,6 @@
       ],
       "kind": "production",
       "review_scope": "inspect_command_usage"
-    },
-    {
-      "path": "ucagent/interfaces/server/api_cmd/waveform_routes.py",
-      "markers": [
-        "pdb_attribute",
-        "pdb_mention"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "migrate_dependency_or_documentation"
-    },
-    {
-      "path": "ucagent/interfaces/server/api_cmd/xpra_routes.py",
-      "markers": [
-        "pdb_attribute",
-        "pdb_mention"
-      ],
-      "kind": "source_or_configuration",
-      "review_scope": "migrate_dependency_or_documentation"
     },
     {
       "path": "ucagent/interfaces/server/api_master/__init__.py",

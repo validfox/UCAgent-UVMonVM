@@ -214,9 +214,8 @@ class RoutesMixin:
         security = HTTPBasic(auto_error=False)
         proxy_timeout = aiohttp.ClientTimeout(total=120, connect=3, sock_connect=3, sock_read=120)
         from ucagent.interfaces.server.api_cmd.transport import (
-            XpraBrowserAccess, validate_workspace_query, validate_workspace_selector,
+            validate_workspace_query, validate_workspace_selector,
         )
-        xpra_browser_access = XpraBrowserAccess(password)
 
         async def _proxy_http_request(
             request: Request,
@@ -264,7 +263,7 @@ class RoutesMixin:
                         if request.method == "HEAD" and "Content-Length" in resp.headers:
                             response_headers["Content-Length"] = resp.headers["Content-Length"]
                         response = Response(content=raw, status_code=resp.status, headers=response_headers, media_type=None)
-                        return xpra_browser_access.grant(request, response)
+                        return response
                 except (aiohttp.ClientConnectorError, aiohttp.ServerDisconnectedError, aiohttp.ClientOSError, asyncio.TimeoutError) as exc:
                     last_exc = exc
                     if request.method not in {"GET", "HEAD"} or attempt >= 2:
@@ -1006,11 +1005,8 @@ class RoutesMixin:
             }
 
         from fastapi.responses import FileResponse
-        from ucagent.interfaces.server.history_viewer import HistoryViewers, accepted_files
+        from ucagent.interfaces.server.history_artifacts import accepted_files
         from ucagent.runtime.executions import run_directory, saved_snapshot
-
-        self.history_viewers = HistoryViewers(self.password, self.cfg)
-        app.mount("/history-viewer/{ticket}", self.history_viewers)
 
         def archived_files(row):
             """Resolve only immutable copies authorized by the exact task execution."""
@@ -1041,19 +1037,6 @@ class RoutesMixin:
             if not file:
                 raise HTTPException(404, "Saved artifact unavailable")
             return FileResponse(file, filename=pathlib.Path(file).name)
-
-        @app.post("/api/history/viewer", dependencies=[Depends(_check_password)])
-        def viewer(task: str, client: str, sub: str = ""):
-            """Launch a viewer using copies from this execution or Sub only."""
-            try:
-                if sub:
-                    row = self.views.sub_detail(task, client, sub)
-                    sources = accepted_files(self.evidence, task, client, row)
-                else:
-                    sources = archived_files(self.store.resolve_execution(task, client))
-            except (TaskNotFound, ValueError, OSError) as error:
-                raise HTTPException(404, "Saved execution unavailable") from error
-            return self.history_viewers.open(sources)
 
         def terminal_mount(prefix):
             """Keep HTTP assets and the terminal socket on the same execution."""
@@ -2081,8 +2064,6 @@ class RoutesMixin:
                     except Exception:
                         pass
 
-        from ucagent.interfaces.server.api_cmd.master_proxy import register_master_xpra_routes
-        register_master_xpra_routes(app, self, xpra_browser_access)
         from ucagent.interfaces.server.api_master.remote_routes import register_remote_routes
         register_remote_routes(app, self, _check_password)
         return app

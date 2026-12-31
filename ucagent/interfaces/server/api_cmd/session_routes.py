@@ -103,22 +103,10 @@ def register_session_routes(app, server):
             raise HTTPException(409, "Actor attempt changed. Refresh the page.")
         return tasks.events(stream, row, view=view, after=after, generation=generation)
 
-    from ucagent.interfaces.server.history_viewer import HistoryViewers, accepted_files
-    from ucagent.runtime.workflow_evidence import WorkflowEvidence
-    server.history_viewers = HistoryViewers(server.password, server.agent.cfg)
-    app.mount("/history-viewer/{ticket}", server.history_viewers)
-
     @router.get("/history/", response_class=HTMLResponse, include_in_schema=False)
     def history():
         """Use the same read-only dashboard for tasks under an active Global."""
         return (Path(__file__).resolve().parents[1] / "templates/history.html").read_text(encoding="utf-8")
-
-    @router.post("/viewer")
-    def viewer(task: str, client: str, sub: str = ""):
-        """Reauthorize the history selection before opening any artifact copies."""
-        row = actor(task, client, sub, live=False)
-        evidence = WorkflowEvidence(session.workspace / ".ucagent/master_db")
-        return server.history_viewers.open(accepted_files(evidence, task, client, row))
 
     @router.post("/action")
     def action(body: dict):

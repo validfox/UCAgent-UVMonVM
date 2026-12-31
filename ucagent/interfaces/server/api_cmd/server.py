@@ -116,8 +116,6 @@ class ControlApiServer:
         self.sock = sock
         self.tcp = tcp
         self.password = password
-        self._xpra = self._new_xpra_manager()
-        self.history_viewers = None
         self._lifecycle_lock = threading.RLock()
         self._listener_sockets = []
         self._listener_errors = []
@@ -145,17 +143,8 @@ class ControlApiServer:
     # Internal helpers
     # ------------------------------------------------------------------
 
-    def _new_xpra_manager(self):
-        """Create an isolated manager from the agent's resolved server settings."""
-        from ucagent.interfaces.server.api_cmd.xpra import XpraSessionManager
-        return XpraSessionManager(self.agent.workspace, getattr(self.agent, "cfg", None),
-                                  secrets=(self.password,))
-
     def close_sessions(self):
-        """Clean up owned GUI applications without closing terminal services."""
-        self._xpra.close()
-        if self.history_viewers:
-            self.history_viewers.close()
+        """Nothing to clean up: no desktop (Xpra) application sessions are owned."""
 
     def _build_app(self):  # noqa: C901 – intentionally long; each section is self-contained
         import mimetypes
@@ -234,9 +223,6 @@ class ControlApiServer:
             code = 409 if error.code in {"busy", "stale_revision", "stale_stage", "closing"} else 404 if error.code in {"unknown_command", "unknown_operation", "not_found"} else 400
             return _JSONResponse(status_code=code, content={"status": "error", "error": error.as_dict()})
 
-
-        from ucagent.interfaces.server.api_cmd.xpra_routes import register_xpra_routes
-        register_xpra_routes(app, self)
 
         control = self.controller
         access = control.workspace_access
@@ -671,9 +657,6 @@ class ControlApiServer:
                 raise HTTPException(status_code=500, detail=str(exc))
 
 
-        from ucagent.interfaces.server.api_cmd.waveform_routes import register_waveform_routes
-        register_waveform_routes(app, self, _request_workspace)
-
 
         # ── GET /static/{path} — bundled static assets ─────────────────
         _STATIC_DIR = pathlib.Path(__file__).resolve().parents[1] / "static"
@@ -764,8 +747,6 @@ class ControlApiServer:
 
     def start(self, timeout=10) -> Tuple[bool, str]:
         """Use the common readiness lifecycle while retaining current command routes."""
-        if self._xpra._closed:
-            self._xpra = self._new_xpra_manager()
         atexit.unregister(self.close_sessions)
         atexit.register(self.close_sessions)
         return start_http_listeners(self, timeout=timeout, name="command", lifespan="off")

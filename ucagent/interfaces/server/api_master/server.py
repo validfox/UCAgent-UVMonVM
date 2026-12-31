@@ -2138,7 +2138,6 @@ class MasterApiServer(
             if not ok or (monitor is not None and monitor.is_alive()):
                 return False, "Master service is still stopping"
             self._monitor_thread = None
-            self.history_viewers.close()
             # No listener or queue owner can admit preparation after this point.
             for job in self._preparation_jobs.values():
                 job.cancelled.set()
