@@ -59,6 +59,6 @@ def get_plugin() -> Plugin:
                 guide_doc_paths=(root / "guide_doc",),
             ),
         ),
-        requires_ucagent=">=2.6.0,<4.0.0",
+        requires_ucagent=">=2.0.0,<4.0.0",
         default_workflow="uvm-ut",
     )

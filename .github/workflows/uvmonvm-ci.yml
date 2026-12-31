@@ -1,0 +1,123 @@
+name: UVMonVM CI (tests / Windows regression / packaging)
+
+on:
+  push:
+    branches: [feat/windows-ssh-pilot, main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  # This fork carries no release tags; keep setuptools-scm deterministic.
+  SETUPTOOLS_SCM_PRETEND_VERSION_FOR_UCAGENT: "2.0.0"
+
+jobs:
+  uvmonvm-tests:
+    name: uvmonvm tests (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install UCAgent and pytest
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e . pytest
+      - name: Run uvmonvm tests and core contracts
+        run: |
+          python -m pytest -q -ra \
+            ucagent/applications/UVMonVM/tests \
+            tests/test_remote_run.py tests/test_remote_cli_and_routes.py tests/test_remote_result.py \
+            tests/test_remote_ssh.py tests/test_remote_preflight.py tests/test_remote_cshrc.py \
+            tests/test_public_api.py tests/test_plugin_import_boundaries.py tests/test_runtime_contract.py \
+            tests/test_uvmonvm_packaging.py
+
+  windows-regression:
+    name: Windows regression (Python 3.12)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install UCAgent and pytest
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e . pytest
+      - name: Run Windows regression list
+        run: |
+          python -m pytest -q -ra ucagent/applications/UVMonVM/tests tests/test_remote_run.py tests/test_remote_cli_and_routes.py tests/test_remote_result.py tests/test_remote_ssh.py tests/test_remote_preflight.py tests/test_remote_cshrc.py tests/test_public_api.py tests/test_plugin_import_boundaries.py tests/test_runtime_contract.py tests/test_uvmonvm_packaging.py
+
+  package-check:
+    name: Build sdist/wheel and verify bundled UVMonVM
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build distributions
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install build 'setuptools>=80' setuptools-scm wheel pytest
+      - name: Verify wheel/sdist contain UVMonVM (and no ToffeeUT, no plugin tests)
+        run: |
+          python - <<'PY'
+          import glob, tarfile, zipfile
+          whl = glob.glob('dist/*.whl')[0]
+          with zipfile.ZipFile(whl) as z:
+              names = z.namelist()
+          required = [
+              'ucagent/applications/UVMonVM/ucagent-plugin.toml',
+              'ucagent/applications/UVMonVM/src/uvmonvm/plugin.py',
+              'ucagent/applications/UVMonVM/src/uvmonvm/workflows/uvm_ut.yaml',
+              'ucagent/applications/UVMonVM/src/uvmonvm/guide_doc/ut_stages.md',
+              'ucagent/applications/UVMonVM/src/uvmonvm/fixtures/receipts/sim_hello_world_result.json',
+          ]
+          missing = [n for n in required if n not in names]
+          assert not missing, f'wheel missing: {missing}'
+          assert not [n for n in names if 'Toffee' in n], 'ToffeeUT leaked into wheel'
+          assert not [n for n in names if '/UVMonVM/tests/' in n], 'plugin tests should not ship'
+          tar = glob.glob('dist/*.tar.gz')[0]
+          with tarfile.open(tar) as t:
+              snames = t.getnames()
+          assert any('applications/UVMonVM/src/uvmonvm/plugin.py' in n for n in snames), 'sdist missing UVMonVM'
+          print('package content check OK:', whl)
+          PY
+      - name: Validate the bundled plugin from the extracted wheel
+        run: |
+          python - <<'PY'
+          import glob, os, subprocess, sys, tempfile, zipfile
+          with tempfile.TemporaryDirectory() as tmp:
+              with zipfile.ZipFile(glob.glob('dist/*.whl')[0]) as z:
+                  z.extractall(tmp)
+              env = dict(os.environ, PYTHONPATH=tmp)
+              out = subprocess.run([sys.executable, "-m", "ucagent", "--validate-plugin", "uvmonvm"],
+                                   cwd=tmp, env=env, capture_output=True, text=True, check=True)
+              assert '"name": "uvmonvm"' in out.stdout, out.stdout[-500:]
+              apps = subprocess.run([sys.executable, "-m", "ucagent", "--list-apps"],
+                                    cwd=tmp, env=env, capture_output=True, text=True, check=True)
+              assert "uvmonvm" in apps.stdout, apps.stdout[-500:]
+              print("wheel plugin validation OK")
+          PY

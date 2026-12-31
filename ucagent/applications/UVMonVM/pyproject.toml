@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "UVM unit verification workflow (UVMonVM/gsim wrapper) for UCAgent"
 requires-python = ">=3.11"
 dependencies = [
-    "UCAgent>=2.6.0,<4.0.0",
+    "UCAgent>=2.0.0,<4.0.0",
 ]
 
 [project.entry-points."ucagent.plugins"]
@@ -16,3 +16,6 @@ uvmonvm = "uvmonvm.plugin:get_plugin"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+uvmonvm = ["workflows/*.yaml", "guide_doc/*.md", "fixtures/receipts/*"]
