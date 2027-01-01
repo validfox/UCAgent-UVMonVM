@@ -165,8 +165,8 @@ function missingRequirements(){
     if(!state.batchItems.some(item=>item.status!=='success'))missing.push('add YAML files to the Batch queue');
   }else{
     if(state.selectedPath===null)missing.push('select a DUT directory');
-    if(!state.selectedFiles.size)missing.push('select DUT files');
     const workflow=selectedWorkflow();
+    if(workflow?.requires_source_files!==false&&!state.selectedFiles.size)missing.push('select DUT files');
     if(workflow?.source_categories&&[...state.selectedFiles.values()].some(file=>!Object.hasOwn(workflow.source_categories,file.category)))
       missing.push('correct unsupported file roles');
     for(const category of workflow?.required_source_categories||[]){
@@ -192,7 +192,8 @@ function updateReadiness(errors=[]){
   const missing=[...missingRequirements(),...errors];
   const gate=byId('file-gate-status');
   const message=`Missing: ${missing.join('; ')}`;
-  gate.textContent=missing.length?message:'Required DUT files and launch settings are configured.';
+  gate.textContent=missing.length?message:(selectedWorkflow()?.requires_source_files===false
+    ?'DUT directory and launch settings are configured.' :'Required DUT files and launch settings are configured.');
   gate.classList.toggle('ready',!missing.length);
   const readiness=byId('launch-readiness');
   readiness.textContent=missing.length?message:'Ready to launch. Review the command preview.';

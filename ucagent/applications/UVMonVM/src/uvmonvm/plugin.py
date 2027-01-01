@@ -62,6 +62,11 @@ def get_plugin() -> Plugin:
                 guide_doc_paths=(root / "guide_doc",),
                 prepare_workspace=prepare_uvmonvm_workspace,
                 preparation_schema=UvmPreparationOptions,
+                launch_source_help=(
+                    "选择共享项目根目录（含 digital/ 与 ai-docs/，例如 mcuplus 目录）。"
+                    "uvmonvm 采用 adopt 就地模式：只把该目录下的 digital/ 与 ai-docs/ 链接进任务工作区，"
+                    "不复制文件，也无需勾选 DUT 文件。"
+                ),
             ),
         ),
         requires_ucagent=">=2.0.0,<4.0.0",

@@ -60,6 +60,9 @@ class ManualLaunchMixin:
                       "source_categories": {**entry.workflow.source_categories, "config": "Config", "misc": "Other Source"},
                       "source_suffixes": entry.workflow.source_suffixes,
                       "required_source_categories": entry.workflow.required_source_categories,
+                      "requires_source_files": not (
+                          entry.workflow.prepare_workspace is not None
+                          and not entry.workflow.required_source_categories),
                       "preparation_schema": (entry.workflow.preparation_schema.model_json_schema()
                                              if entry.workflow.preparation_schema else None),
                       "launch_source_help": entry.workflow.launch_source_help, "resume_blocker": entry.workflow.resume_blocker}
@@ -96,7 +99,15 @@ class ManualLaunchMixin:
     def _manual_source_files(self, fields, source, workflow):
         """Validate every selected file against the chosen DUT directory."""
         files = json_field(fields, "source_files")
-        if not files or any(not isinstance(item, str) for item in files):
+        if any(not isinstance(item, str) for item in files):
+            raise ValueError("Selected source files must be relative paths")
+        if not files and workflow.prepare_workspace is not None and not workflow.required_source_categories:
+            # A workflow with its own preparation hook (e.g. uvmonvm adopt mode) links the
+            # project directory in place and does not copy selected files.
+            if json_field(fields, "source_categories"):
+                raise ValueError("Every selected DUT file must have a category")
+            return [], {}
+        if not files:
             raise ValueError("Select at least one DUT source file")
         selected = []
         for item in files:
