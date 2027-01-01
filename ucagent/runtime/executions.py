@@ -47,6 +47,14 @@ def execution_owner(workspace):
             os.kill(data["pid"], 0)
         except ProcessLookupError:
             return {key: data[key] for key in ("workspace", "client_id", "role")}
+        except PermissionError:
+            pass  # the process exists but belongs to another user
+        except OSError:
+            if os.name != "nt":
+                raise
+            # Windows reports a missing PID as a plain OSError (e.g. WinError 87) instead of
+            # ProcessLookupError; only an access denial means the owner is still alive.
+            return {key: data[key] for key in ("workspace", "client_id", "role")}
     return data
 
 
