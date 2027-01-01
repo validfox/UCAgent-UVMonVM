@@ -4,6 +4,10 @@ The task workspace links the shared project in place, so an agent edit rewrites 
 project files. ``preflight`` records a baseline (sha256 of existing assets) under the
 read-only ``.ucagent/`` directory; every gate then refuses stages where existing assets
 were rewritten or deleted, or where ``etc/*.f`` lost entries.
+
+Additional project rule (2027-01-01): ``digital/dv/etc/rtl.f`` must not be created --
+rtl.f is a design-side file list (``digital/design/**/etc/rtl.f``); design files are
+added to simulation through ``digital/dv/sim.setup`` (``DESIGN_FILES``) instead.
 """
 from __future__ import annotations
 
@@ -42,11 +46,28 @@ _APPEND_ONLY = (
 )
 # Directory where no new entries may appear beyond the baseline files.
 _ETC = "digital/dv/etc"
+# Project convention (2027-01-01): rtl.f is a design-side file list
+# (digital/design/etc/rtl.f or digital/design/<block>/etc/rtl.f).  A module-level
+# design project ships it; ``digital/dv/etc/rtl.f`` must never be created.
+_DESIGN_RTL_F_DIR = "digital/design"
+_DV_ETC_RTL_F = f"{_ETC}/rtl.f"
 
 
 def manifest_path(root) -> Path:
     """Location of the protection baseline inside the task workspace."""
     return Path(root) / MANIFEST_REL
+
+
+def design_rtl_lists(root) -> List[str]:
+    """Return design-side rtl.f lists (digital/design/**/etc/rtl.f); empty when the project has none."""
+    design = Path(root) / _DESIGN_RTL_F_DIR
+    if not design.is_dir():
+        return []
+    return sorted(
+        path.relative_to(root).as_posix()
+        for path in design.rglob("rtl.f")
+        if path.is_file() and path.parent.name == "etc"
+    )
 
 
 def _sha256(path: Path) -> str:
@@ -139,8 +160,27 @@ def check(root) -> List[str]:
     etc = root / _ETC
     if etc.is_dir():
         allowed = set(manifest.get("etc_files") or [])
+        design_lists = design_rtl_lists(root)
         for path in sorted(etc.iterdir()):
             rel = path.relative_to(root).as_posix()
+            if rel == _DV_ETC_RTL_F and path.is_file():
+                # Rule 1 (2027-01-01): never create rtl.f under dv/etc.
+                hint = (
+                    "rtl.f belongs to the design side (design/**/etc/rtl.f); to add design files to "
+                    "simulation use digital/dv/sim.setup: 'DESIGN_FILES: -f <design/**/etc/<other>.f>' or "
+                    "'DESIGN_FILES: <design rtl files>' instead"
+                )
+                if rel not in allowed:
+                    issues.append(
+                        f"forbidden new file: {rel} (dv/etc must not gain an rtl.f; {hint}); "
+                        "if it was already created, remove it (ask the user when file tools cannot delete files)"
+                    )
+                elif not design_lists:
+                    issues.append(
+                        f"forbidden file: {rel} (this project has no design/**/etc/rtl.f, so rtl.f is not "
+                        f"allowed under dv/etc either; {hint})"
+                    )
+                continue
             if path.is_dir() or rel not in allowed:
                 issues.append(f"unexpected entry under {_ETC}: {rel} (only the baseline .f files are allowed)")
     return issues

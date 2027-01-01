@@ -291,6 +291,37 @@ def test_new_file_under_etc_is_rejected(tmp_path):
     assert "unexpected entry under digital/dv/etc" in str(info)
 
 
+def test_dv_etc_rtl_f_must_not_be_created(tmp_path):
+    """Rule: rtl.f lives under design/; creating digital/dv/etc/rtl.f is rejected with guidance."""
+    workspace = build_valid_workspace(tmp_path / "ws")
+    _baseline(workspace)
+    (workspace / "digital" / "dv" / "etc" / "rtl.f").write_text("", encoding="utf-8")
+    ok, info = _check_stage(workspace, "env_generate")
+    assert ok is False
+    assert "forbidden new file: digital/dv/etc/rtl.f" in str(info)
+    assert "DESIGN_FILES" in str(info)
+    assert "unexpected entry under digital/dv/etc" not in str(info)
+
+
+def test_dv_etc_rtl_f_rejected_without_design_rtl_list(tmp_path):
+    """Rule: when design/**/etc/rtl.f is missing, dv/etc/rtl.f is not allowed either (even pre-existing)."""
+    workspace = build_valid_workspace(tmp_path / "ws")
+    (workspace / "digital" / "dv" / "etc" / "rtl.f").write_text("", encoding="utf-8")
+    ok, info = _check_stage(workspace, "preflight")
+    assert ok is False
+    assert "forbidden file: digital/dv/etc/rtl.f" in str(info)
+    assert "no design/**/etc/rtl.f" in str(info)
+
+
+def test_design_side_rtl_f_is_accepted(tmp_path):
+    """A design-side rtl.f (digital/design/etc/rtl.f) is the project convention and is not flagged."""
+    workspace = build_valid_workspace(tmp_path / "ws")
+    (workspace / "digital" / "design" / "etc").mkdir(parents=True, exist_ok=True)
+    (workspace / "digital" / "design" / "etc" / "rtl.f").write_text("", encoding="utf-8")
+    ok, info = _check_stage(workspace, "preflight")
+    assert ok is True, info
+
+
 def test_empty_uvc_package_is_rejected(tmp_path):
     workspace = build_valid_workspace(tmp_path / "ws")
     package = workspace / "digital" / "dv" / "uvc" / "uart_uvc" / "uart_package.sv"

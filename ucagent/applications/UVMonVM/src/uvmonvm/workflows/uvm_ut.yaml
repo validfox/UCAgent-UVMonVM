@@ -67,7 +67,8 @@ mission:
       查看回执用 UvmResult。
 
       目录语义（不确定直接问用户，不猜不造）：dv/etc/env.f=UVM 相关 package/interface；dv/etc/tb.f=testbench（tb_top 或非 UVM 文件）；
-      dv/etc/model.f（可选）=模型文件列表（模型在 dv/models/）；模块级 rtl/ 与 etc/rtl.f 为 RTL 与列表，没有 rtl.f 不要自建（可经 sim.setup 整理）。
+      dv/etc/model.f（可选）=模型文件列表（模型在 dv/models/）；rtl.f 是设计侧自带的文件列表（digital/design/etc/rtl.f、digital/design/<block>/etc/rtl.f），
+      digital/dv/etc/ 下禁止新建 rtl.f；项目没有 rtl.f 不要自建，要把 design 文件加入仿真用 dv/sim.setup 的 DESIGN_FILES（见规则 ⑬⑭）。
       没有 spec 时从 RTL 推导并在文档注明“规格来源：RTL 推导（warning）”；spec 放 {OUT}/inputs/。
 
       严格遵守：① 所有通过/失败/覆盖率数字只来自 gsim 的 result.json 回执与 latest_sim.log，不得编造或改写；
@@ -81,15 +82,17 @@ mission:
       ⑨ digital/dv/etc/env.f、tb.f 只能“追加”新行，不得重写或删原有行；etc/ 下不要新建 model.f 之类文件（除非项目本来就有 digital/dv/models/）；新增 UVC 只在 digital/dv/uvc/<new>_uvc/ 下按 _template/rename.csh 的规则复制改名生成（不得从零手写骨架，不得改既有 UVC）；
       ⑩ “可仿真的代码”= 能通过 UvmRun compile（compile_ok=true）：*_package.sv 必须 `package <name>_package;` + `import uvm_pkg::*;` + `` `include "uvm_macros.svh" ``，类必须 extends uvm_*，test 必须 class ... extends uvm_test；禁止空 package、非 UVM 的 tb_top、把 sim.setup 改成其他内容；
       ⑪ 写完/改动任何 .sv 或 .f 之后立刻 UvmRun(mode="single", test="<可编译的 test，如 hello_world>", receipt_name="compile")，确认 compile_ok=true；编译失败按回执日志（latest_sim.log）修，不要继续堆文件、不要手改回执或既有文件；
-      ⑫ UvmRun 参数规则：compile/smoke 阶段用 mode="single" + test="<test>"；只有回归类（case_run/coverage/final_regression）才用 mode="regression" + regr_list="ai_<时间戳>.lst" + group="default"。'
+      ⑫ UvmRun 参数规则：compile/smoke 阶段用 mode="single" + test="<test>"；只有回归类（case_run/coverage/final_regression）才用 mode="regression" + regr_list="ai_<时间戳>.lst" + group="default"；
+      ⑬ digital/dv/etc/ 下禁止新建 rtl.f（design 侧有没有 rtl.f 都不允许）：rtl.f 默认是设计侧自带的文件列表（digital/design/etc/rtl.f、digital/design/<block>/etc/rtl.f），design 侧没有 rtl.f 时 dv/etc 下更不允许创建。要把 design 下的文件加入仿真过程，推荐在 digital/dv/sim.setup 中加 `DESIGN_FILES: -f <design 目录或子目录下 etc 目录里的其他 .f 文件列表>` 或 `DESIGN_FILES: <design 目录下的 rtl 文件>`；sim.setup 是只读的，需要改时告诉用户，不要自己改、也不要新建 digital/dv/etc/rtl.f；
+      ⑭ 在 dv/sim.setup 中加入 design 下的文件之前先确认：如果 gsim 曾经跑通过一个单测（single）或回归（regression）——即 {OUT}/receipts/ 下已有 status=pass 的回执——就可认为 design 目录下的文件大概率已经加入了仿真过程，不要再去 sim.setup 加 design 文件，也不要把编译失败归因于“缺设计文件”，应按回执日志找真实原因；只有从未通过过、且日志明确显示缺 design 文件时，才建议用户在 sim.setup 里用 DESIGN_FILES 加入。'
     skill_system: ''
 stage:
 - name: preflight
   desc: 盘点项目结构与输入
   task:
-  - 读取 guide_doc/ut_stages.md，检查工作区根目录下 digital/project.cshrc、digital/dv/sim.setup、digital/dv/script/grievous.py、digital/dv/uvc/_template/rename.csh 是否存在；看 digital/dv/etc/ 下 env.f / tb.f（model.f 可选）。
+  - 读取 guide_doc/ut_stages.md，检查工作区根目录下 digital/project.cshrc、digital/dv/sim.setup、digital/dv/script/grievous.py、digital/dv/uvc/_template/rename.csh 是否存在；看 digital/dv/etc/ 下 env.f / tb.f（model.f 可选）；再看 design 侧是否自带 rtl.f（digital/design/etc/rtl.f、digital/design/<block>/etc/rtl.f）。
   - 在 {OUT}/inputs_inventory.md 写“## 输入清单”：项目结构事实（文件存在性）、文件列表语义（env.f=UVM 相关 package/interface；tb.f=testbench/非 UVM 文件；model.f（可选）+ dv/models/）、规格来源（有 spec 写路径，约定放 {OUT}/inputs/；没有 spec 就写“未提供，从 RTL 推导（warning）”）。
-  - 目录结构有任何不确定（例如模块级 block、rtl.f）直接问用户，不要猜测、不要自建目录/文件。
+  - 目录结构有任何不确定（例如模块级 block、rtl.f）直接问用户，不要猜测、不要自建目录/文件；digital/dv/etc/ 下禁止新建 rtl.f（rtl.f 只在 design 侧，见 guide_doc「设计文件与 rtl.f」与规则 ⑬）。
   - 既有项目资产是只读的（本阶段 Checker 会把它们的 sha256 基线写入 .ucagent/uvmonvm_protected.json）：digital/project.cshrc、digital/dv/sim.setup、script/**、uvc/_template/**、既有 uvc/*_uvc、既有 tests、env/、tb/、cortexm0/、regr/ai.lst 之后不得修改/删除；env.f、tb.f 只能追加行；etc/ 下不得新增文件（除非项目本来有 models/）。
   output_files:
   - '{OUT}/inputs_inventory.md'
@@ -127,7 +130,7 @@ stage:
   - 只允许新增：digital/dv/uvc/<name>_uvc/（按 digital/dv/uvc/_template/rename.csh 的规则复制改名生成，替换所有模板名，不得残留 xwing）、digital/dv/tests/<test>/<test>.sv（class ... extends uvm_test）以及向 digital/dv/etc/env.f 追加新 UVC 的 +incdir+ / *_package.sv 行。既有文件（sim.setup、既有 *_uvc、既有 tests、env/、tb/、script/、regr/ai.lst 等）是只读的，不得修改/覆盖/删除。
   - 生成的 package 必须是真实 UVM 代码：package <name>_package; 内 `import uvm_pkg::*;` 与 `` `include "uvm_macros.svh" ``，至少一个 class ... extends uvm_*；反例（会被判 FAIL）：空 package、import uvm_package、非 UVM 的 tb_top、把 sim.setup 改成别的路径。
   - 环境写完后必须跑 UvmRun(mode='single', test='hello_world', receipt_name='compile')（如 hello_world 不可用则用项目里可编译的 test），确认回执 compile_ok=true——本阶段的完成门禁包含 compile 回执；编译失败按 latest_sim.log 修，不许手改回执或改既有文件。
-  - 模块级（block）由用户指定模块名；与 dv 平级的 rtl/ 放 RTL、etc/rtl.f 是 RTL 列表——若项目没有 rtl.f 不要自行创建。
+  - 模块级（block）由用户指定模块名；rtl.f 在 design 侧（digital/design/etc/rtl.f、digital/design/<block>/etc/rtl.f），禁止在 digital/dv/etc/ 下新建 rtl.f；若项目没有 rtl.f 不要自行创建；确需把 design 文件加入仿真时按规则 ⑬ 走 dv/sim.setup 的 DESIGN_FILES（sim.setup 只读，需用户改）。
   output_files:
   - digital/dv/uvc
   - digital/dv/etc/env.f
@@ -143,6 +146,7 @@ stage:
   task:
   - 用 UvmRun(mode='single', test='<smoke-test>', receipt_name='compile') 触发 gsim（编译随单测发生）；回执归档在 {OUT}/receipts/compile/{result.json, latest_sim.log, receipt.json}。
   - 用 UvmResult(action='show', receipt='{OUT}/receipts/compile/result.json') 确认 review.ok 与 compile_ok=true；compile_ok 不为 true 时修环境后重跑 UvmRun，不要手改回执。
+  - 若编译报缺 design 文件/模块：先看是否已有 status=pass 的 gsim 单测或回归回执（{OUT}/receipts/ 下）——有则说明 design 文件大概率已在仿真里（规则 ⑭），按回执日志找真实原因；不要新建 digital/dv/etc/rtl.f，也不要自己改 sim.setup。
   output_files:
   - '{OUT}/receipts/compile/result.json'
   checker:

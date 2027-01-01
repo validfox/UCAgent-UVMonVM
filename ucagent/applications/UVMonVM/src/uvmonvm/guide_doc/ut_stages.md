@@ -9,7 +9,7 @@
 - `digital/dv/etc/tb.f`：**testbench** 相关文件（`tb_top` 或其他非 UVM 文件）。
 - `digital/dv/etc/model.f`（可选）：模型文件列表；模型文件本身在 `digital/dv/models/`。
 - 以上文件列表经 `digital/dv/sim.setup`（`DESIGN_FILES` / `DV_FILES` / `MODEL_FILES` 等）通知 gsim。
-- **模块级**（block 名由**用户指定**）：与 `dv` 平级的 `rtl/` 放真实 RTL 文件，与 `dv` 平级的 `etc/` 一般放 `rtl.f`（RTL 文件列表）。**项目没有 `rtl.f` 时不要自己创建**，可以通过 `sim.setup` 整理给验证使用。
+- **rtl.f 在 design 侧**：`digital/design/etc/rtl.f`、`digital/design/<block>/etc/rtl.f`（RTL 文件列表，项目自带；mcuplus 两者都有）。**`digital/dv/etc/rtl.f` 禁止新建**（见下文「设计文件与 rtl.f」）。模块级（block 名由**用户指定**）与 `design` 平级的 `rtl/` 放真实 RTL 文件；**项目没有 `rtl.f` 时不要自己创建**。
 - **对目录结构有任何不确定：不要猜测、不要创造，直接问用户。**
 - mcuplus 没有 spec/testplan 目录：不影响工作流——`spec` 作为输入放 `{OUT}/inputs/`（或用户给的路径），其余文档一律写 `{OUT}`。
 
@@ -26,8 +26,27 @@
   - 工具层：已写入 `un_write_dirs`（对这些路径的 Edit/Replace/Delete 会被拒）。
   - 门禁层：`preflight` 把基线 sha256 记到 `.ucagent/uvmonvm_protected.json`；之后任何阶段 Checker 都会比对，改了/删了就 FAIL（`protected file was modified/missing`）。
 - 只能**追加**行：`digital/dv/etc/env.f`、`digital/dv/etc/tb.f`（原有行丢失会 FAIL：`lost existing entries`）。
-- `digital/dv/etc/` 下不得新增文件（`model.f` 只有在项目本来就有 `digital/dv/models/` 时才有意义）。
+- `digital/dv/etc/` 下不得新增文件（`model.f` 只有在项目本来就有 `digital/dv/models/` 时才有意义；**`rtl.f` 禁止新建**，见下节）。
 - **只允许新增**：`digital/dv/uvc/<new>_uvc/**`（按 `_template/rename.csh` 复制改名，xwing→新名字）、`digital/dv/tests/<new>/**`、`digital/dv/regr/ai_<时间戳>.lst`。
+
+## 设计文件与 rtl.f（2027-01-01 规则）
+
+### 规则 ⑬ dv/etc 下禁止新建 rtl.f；design 文件经 sim.setup 加入
+
+- `rtl.f` 是**设计侧自带**的文件列表：`digital/design/etc/rtl.f`、`digital/design/<block>/etc/rtl.f`（例如 mcuplus 的 `design/etc/rtl.f` 与 `design/top/etc/rtl.f`，`dv/sim.setup` 里已有 `DESIGN_FILES: -f $DIG_ROOT/etc/rtl.f`）。
+- **`digital/dv/etc/rtl.f` 一律不得新建**：design 侧有没有 `rtl.f` 都不允许；尤其若 `design/**/etc/rtl.f` 不存在，`dv/etc` 下也不允许创建 `rtl.f`。
+  - 门禁：`protection.check()` 会对新建的 `digital/dv/etc/rtl.f` 报 `forbidden new file: digital/dv/etc/rtl.f ...`（既有的 `digital/dv/etc/` 白名单检查也仍然生效）。
+  - 文件工具删不掉文件时，一旦误建就会卡住：请**直接让用户删掉**，不要反复用 `DeleteTextLines` 折腾。
+- 要把 `design` 目录下的设计文件加入仿真过程，推荐**在 `digital/dv/sim.setup` 里用 `DESIGN_FILES`**：
+  - `DESIGN_FILES: -f <design 目录或子目录下 etc 目录里的其他 .f 列表>`（例如 `DESIGN_FILES: -f $DIG_ROOT/top/etc/rtl.f`）；
+  - `DESIGN_FILES: <design 目录或子目录下的 rtl 文件>`（例如 `DESIGN_FILES: $DIG_ROOT/top/rtl/mcuplus_top.sv`）。
+  - `dv/sim.setup` 是只读资产（`un_write_dirs` + sha256 基线）：需要改时**告诉用户**，不要自己改。
+
+### 规则 ⑭ 往 sim.setup 加 design 文件之前先看 gsim 是否已经跑通过
+
+- 在 `dv/sim.setup` 里加入 `design` 下的文件**之前**，先看是否已有 **status=pass 的 gsim 单测（single）或回归（regression）回执**（`{OUT}/receipts/` 下 `compile/smoke/case_run/...` 的 `result.json`）。
+- 只要 gsim 曾经跑通过一次单测或回归，就认为 **design 目录下的文件大概率已经加入了仿真过程**：不要再往 `sim.setup` 加 design 文件，也不要把编译失败归因于“缺设计文件”，而应按回执日志找真实原因。
+- 只有从未通过过、且日志明确显示缺少 design 文件时，才建议用户用上面的 `DESIGN_FILES` 写法加入。
 
 ## “可仿真的代码”判定（env_generate / compile 门禁）
 
