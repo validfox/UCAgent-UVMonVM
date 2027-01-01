@@ -198,6 +198,9 @@ class BaseReadWrite:
         description="List of directories where files cannot be modified. If empty, no directories are restricted."
     )
     protected_artifacts: dict[str, str] = Field(default_factory=dict, exclude=True)
+    # Declared workspace link entries (relative prefix -> resolved target) that may be read and
+    # written in place, e.g. an adopt-mode task workspace linking the shared project directories.
+    linked_roots: dict = {}
     call_backs: List = Field(
         default=[],
         description="List of callbacks to use for tool run management."
@@ -221,6 +224,63 @@ class BaseReadWrite:
             # func(success, path, msg)
             cb(*args, **kwargs)
 
+    def _discover_linked_roots(self):
+        """Register project directories linked in place by the workflow preparation hook.
+
+        A task workspace may adopt a shared project in place: the preparation hook links project
+        sub-directories (junctions on Windows, symlinks on POSIX) and records them in the
+        framework-owned workspace links manifest. Read tools never receive write policy, so the
+        recorded entries are loaded here; any link that is not recorded, and any link nested
+        below an entry, still leaves the workspace and is refused.
+        """
+        roots = file_policy.workspace_links(self.workspace)
+        if roots:
+            self.linked_roots = roots
+
+    def _workspace_link_escape(self, workspace_path: Path, directory: str):
+        """Describe a relative directory entry that leaves the workspace through a declared link.
+
+        When a task adopts a shared project in place, the preparation hook links project
+        sub-directories (junctions on Windows, symlinks on POSIX) into the task workspace.
+        Such an entry resolves outside the workspace but is an intended root; anything that
+        escapes without crossing a link entry, or that leaves the link target, is still refused.
+        """
+        if Path(directory).is_absolute():
+            return None
+        normalized = os.path.normpath(directory.replace("\\", "/")).replace(os.sep, "/")
+        parts = normalized.split("/")
+        if not parts or any(part in ("", ".", "..") for part in parts):
+            return None
+        is_junction = getattr(os.path, "isjunction", None)
+        current = workspace_path
+        for index, part in enumerate(parts):
+            current = current / part
+            if not (current.is_symlink() or (is_junction is not None and is_junction(current))):
+                continue
+            target = current.resolve(strict=False)
+            try:
+                target.relative_to(workspace_path)
+            except ValueError:
+                pass
+            else:
+                return None
+            remainder = current.resolve(strict=False)
+            if index + 1 < len(parts):
+                remainder = (remainder / Path(*parts[index + 1:])).resolve(strict=False)
+            try:
+                remainder.relative_to(target)
+            except ValueError:
+                return None
+            return normalized, "/".join(parts[: index + 1]), str(target)
+        return None
+
+    def _linked_root_for(self, normalized: str):
+        """Return the resolved target of a declared link entry that contains a relative path."""
+        for prefix, target in (self.linked_roots or {}).items():
+            if normalized == prefix or normalized.startswith(prefix + "/"):
+                return Path(target)
+        return None
+
     def refine_dirs(self, workspace, dirs):
         if not dirs:
             return dirs
@@ -228,6 +288,7 @@ class BaseReadWrite:
             dirs = [dirs]
         workspace_path = Path(workspace).resolve()
         normalized_dirs = []
+        linked = {}
         for directory in dirs:
             assert isinstance(directory, str)
             candidate = Path(directory)
@@ -237,17 +298,26 @@ class BaseReadWrite:
             try:
                 relative = resolved.relative_to(workspace_path).as_posix()
             except ValueError as exc:
-                raise AssertionError(
-                    f"Configured directory {directory} is outside workspace {workspace}."
-                ) from exc
+                escape = self._workspace_link_escape(workspace_path, directory)
+                if escape is None:
+                    raise AssertionError(
+                        f"Configured directory {directory} is outside workspace {workspace}."
+                    ) from exc
+                relative, prefix, target = escape
+                linked[prefix] = target
             assert relative != ".", "'.' cannot be used as a writable or unwritable directory."
             normalized_dirs.append(relative)
+        if linked:
+            roots = dict(self.linked_roots or {})
+            roots.update(linked)
+            self.linked_roots = roots
         return normalized_dirs
 
     def init_base_rw(self, workspace: str, write_dirs=None, un_write_dirs=None, max_read_size: int = 131072):
         """Initialize the base write tool."""
         assert os.path.exists(workspace), f"Workspace {workspace} does not exist."
         self.workspace = os.path.abspath(workspace)
+        self._discover_linked_roots()
         self.write_able_dirs = self.refine_dirs(self.workspace, write_dirs)
         self.un_write_able_dirs = self.refine_dirs(self.workspace, un_write_dirs)
         self.max_read_size = max_read_size
@@ -279,7 +349,13 @@ class BaseReadWrite:
         try:
             real_path.relative_to(workspace)
         except ValueError as exc:
-            raise ValueError(f"Path '{rpath}' is not within the workspace.") from exc
+            root = self._linked_root_for(normalized)
+            try:
+                if root is None:
+                    raise ValueError
+                real_path.relative_to(root)
+            except ValueError:
+                raise ValueError(f"Path '{rpath}' is not within the workspace.") from exc
         return str(lexical_path)
 
     def _has_symlink_component(self, real_path: str) -> bool:
@@ -289,9 +365,15 @@ class BaseReadWrite:
             relative_parts = candidate.relative_to(workspace).parts
         except ValueError:
             return True
+        linked = self.linked_roots or {}
         current = workspace
+        prefix = []
         for part in relative_parts:
             current = current / part
+            prefix.append(part)
+            if "/".join(prefix) in linked:
+                # A declared workspace link is a sanctioned in-place root, not an escape.
+                continue
             if current.is_symlink():
                 return True
         return False

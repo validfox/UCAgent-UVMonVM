@@ -2,9 +2,53 @@
 
 import fnmatch
 import glob as glob_module
+import json
 import os
 from pathlib import Path, PurePosixPath
-from typing import Optional, Tuple
+from typing import Dict, Optional, Tuple
+
+
+# Framework-owned record of directories linked into a task workspace in place by a workflow
+# preparation hook (adopt mode): {"<workspace-relative link entry>": "<resolved target>"}.
+WORKSPACE_LINKS_MANIFEST = ".ucagent/workspace_links.json"
+
+
+def workspace_links(workspace) -> Dict[str, str]:
+    """Return the recorded in-place linked directories of a workspace that still match their target.
+
+    Only entries written by the framework preparation hook are returned, and only while the
+    workspace entry is still a directory link (junction on Windows, symlink on POSIX) resolving
+    to the recorded target outside the workspace.
+    """
+    workspace = Path(os.path.abspath(workspace))
+    try:
+        data = json.loads((workspace / WORKSPACE_LINKS_MANIFEST).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    is_junction = getattr(os.path, "isjunction", None)
+    root = workspace.resolve()
+    links = {}
+    for entry, target in data.items():
+        if not isinstance(entry, str) or not isinstance(target, str):
+            continue
+        parts = entry.split("/")
+        if any(part in ("", ".", "..") for part in parts) or "\\" in entry:
+            continue
+        path = workspace.joinpath(*parts)
+        if not (path.is_symlink() or (is_junction is not None and is_junction(path))):
+            continue
+        try:
+            resolved = path.resolve(strict=False)
+        except OSError:
+            continue
+        if resolved != Path(target).resolve(strict=False):
+            continue
+        if resolved == root or resolved.is_relative_to(root) or not resolved.is_dir():
+            continue
+        links[entry] = str(resolved)
+    return links
 
 
 def normalize_relative_path(path: str, *, allow_workspace: bool = False) -> str:

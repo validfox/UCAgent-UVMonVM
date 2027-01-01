@@ -86,6 +86,34 @@ def preparation_digest(manifest, *, config=None, source=None):
                                     sort_keys=True).encode()).hexdigest()
 
 
+def _create_directory_link(source, destination):
+    """Link a directory in place: a junction on Windows, a symlink on POSIX."""
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(source), str(destination))
+    else:
+        os.symlink(source, destination, target_is_directory=True)
+
+
+def record_workspace_link(workspace, entry, target):
+    """Record an in-place linked directory so file tools honour it as a workspace root."""
+    from ucagent.util.file_policy import WORKSPACE_LINKS_MANIFEST
+
+    path = Path(workspace) / WORKSPACE_LINKS_MANIFEST
+    data = {}
+    if path.is_file():
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+        except ValueError:
+            loaded = {}
+        if isinstance(loaded, dict):
+            data = loaded
+    data[entry] = str(Path(target).resolve())
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2, sort_keys=True), encoding="utf-8")
+
+
 class PreparationOptions(BaseModel):
     """Reject undeclared workflow preparation options."""
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -112,6 +140,30 @@ class WorkspacePreparation:
     def includes(self, path):
         """Apply the same selection to layout discovery and recursive copying."""
         return _includes_source_path(Path(path).relative_to(self.source).as_posix(), self.selected_paths)
+
+    def link(self, source, destination):
+        """Adopt a project directory in place: link it into the workspace and record the link.
+
+        The workspace entry resolves to the shared project directory, so edits made through the
+        task workspace change the project itself (gsim on the VM runs against that directory).
+        """
+        source = Path(source)
+        workspace = self.workspace.resolve()
+        relative = os.path.relpath(os.path.abspath(destination), workspace)
+        if relative == "." or relative.startswith(".."):
+            raise ValueError("Preparation link destination escapes workspace")
+        self.check_cancelled()
+        if not source.is_dir():
+            raise ValueError(f"Linked source directory does not exist: {source}")
+        destination = workspace / relative
+        entry = relative.replace(os.sep, "/")
+        if destination.exists() or destination.is_symlink():
+            if destination.resolve(strict=False) != source.resolve():
+                raise ValueError(f"Workspace entry already exists and is not a link to {source}: {entry}")
+        else:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            _create_directory_link(source, destination)
+        record_workspace_link(workspace, entry, source)
 
     def copy(self, source, destination):
         """Copy inputs without following directory links or importing runtime state."""

@@ -4,6 +4,7 @@
 from ucagent.util.functions import import_class_from_str, find_files_by_pattern
 import ucagent.util.functions as fc
 import ucagent.util.diff_ops as diff_ops
+from ucagent.util import file_policy
 from ucagent.core.stage.history import StageHistory
 from ucagent.util.log import info, warning, message
 from ucagent.util.config import Config
@@ -391,6 +392,12 @@ class VerifyStage(object):
         if not os.path.exists(src_path):
             info(f"[{self.__class__.__name__}] History sync: source dir {self.hist_src_dir} does not exist, skip sync.")
             return
+        entry = self.hist_src_dir.replace("\\", "/").strip("/")
+        linked = file_policy.workspace_links(self.workspace).get(entry)
+        if linked and os.path.realpath(src_path) != src_path:
+            # Adopt mode: the output directory is a declared workspace link to the shared project;
+            # snapshot the shared directory's content without following arbitrary links.
+            src_path = linked
         fc.sync_dir_to(src_path,
                        self.hist_tgt_dir,
                        self.hist_ign_list)

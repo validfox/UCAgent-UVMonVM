@@ -28,16 +28,6 @@ class UvmPreparationOptions(PreparationOptions):
     )
 
 
-def _link_directory(source: Path, target: Path) -> None:
-    """Create ``target`` as a directory junction (Windows) or symlink (POSIX) pointing at ``source``."""
-    if os.name == "nt":
-        import _winapi
-
-        _winapi.CreateJunction(str(source), str(target))
-    else:
-        os.symlink(source, target, target_is_directory=True)
-
-
 def prepare_uvmonvm_workspace(ctx: WorkspacePreparation) -> None:
     """Prepare the uvmonvm workspace by linking the shared project directories in place (no copy)."""
     source = Path(ctx.source).resolve()
@@ -56,8 +46,7 @@ def prepare_uvmonvm_workspace(ctx: WorkspacePreparation) -> None:
         dst = workspace / name
         if dst.exists() or dst.is_symlink():
             continue
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        _link_directory(src, dst)
+        ctx.link(src, dst)
         ctx.progress(f"uvmonvm: linked {name} -> {src}")
     if not (workspace / "digital").exists():
         raise ValueError(f"uvmonvm preparation produced no workspace digital link: {workspace}")
