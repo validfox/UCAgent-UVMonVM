@@ -24,6 +24,11 @@ def lifecycle_timeout(value):
     return float(value)
 
 
+def unix_socket_enabled(owner):
+    """A Unix socket listener exists only when its path is set and the platform supports AF_UNIX."""
+    return bool(owner.sock) and hasattr(socket, "AF_UNIX")
+
+
 def start_http_listeners(owner, *, timeout=10, name="http", lifespan="auto"):
     """Bind every requested socket, then report ready only after all listeners start."""
     import uvicorn
@@ -52,7 +57,7 @@ def start_http_listeners(owner, *, timeout=10, name="http", lifespan="auto"):
                 bound.listen(socket.SOMAXCONN)
                 owner.port = bound.getsockname()[1]
                 listeners.append(("tcp", bound))
-            if owner.sock and hasattr(socket, "AF_UNIX"):
+            if unix_socket_enabled(owner):
                 bound = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
                 owner._listener_sockets.append(bound)
                 # Auto-generated endpoints may move; explicit paths must fail without

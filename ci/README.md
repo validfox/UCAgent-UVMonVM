@@ -15,10 +15,10 @@
   tests/test_public_api.py tests/test_plugin_import_boundaries.py tests/test_runtime_contract.py `
   tests/test_uvmonvm_packaging.py tests/test_settings_routes.py tests/test_linked_workspace_roots.py `
   tests/test_execution_owner.py tests/test_langchain_openai_api_mode.py tests/test_langchain_message_accounting.py `
-  tests/test_master_windows_portability.py
+  tests/test_master_windows_portability.py tests/test_http_listener_readiness.py
 ```
 
-- 期望：全部通过（2027-01-01 本机实测 **215 passed**：uvmonvm 49 + 远程 6 个测试文件 + public_api + boundary + runtime_contract + packaging + settings_routes + linked_workspace_roots 5 + execution_owner 3 + langchain_openai_api_mode + langchain_message_accounting + master_windows_portability 2）。
+- 期望：全部通过（2027-01-01 本机实测 **217 passed**：uvmonvm 49 + 远程 6 个测试文件 + public_api + boundary + runtime_contract + packaging + settings_routes + linked_workspace_roots 5 + execution_owner 3 + langchain_openai_api_mode + langchain_message_accounting + master_windows_portability 2 + http_listener_readiness 2）。
 - 也可直接跑脚本：`powershell -File ci/windows_regression.ps1 -Python <py>`。
 - **注意**：不要用「整个 `pytest tests`」当 Windows 门禁——存量的平台相关用例在 Windows 上本来就失败（与本 fork 无关），已知类别：
   - `os.symlink` 权限（WinError 1314）类（如 `test_workspace_access.py` 的 symlink 用例）；

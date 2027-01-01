@@ -18,7 +18,7 @@ import sys
 import tempfile
 import threading
 import time
-from ucagent.runtime.services import lifecycle_timeout, start_http_listeners, stop_http_listeners
+from ucagent.runtime.services import lifecycle_timeout, start_http_listeners, stop_http_listeners, unix_socket_enabled
 import uuid
 import weakref
 from ucagent.util.persistence import DirectoryLease, atomic_json
@@ -1973,13 +1973,13 @@ class MasterApiServer(
         return self._running and not self._stop_requested and all(
             server is not None and server.started and thread is not None and thread.is_alive()
             for enabled, server, thread in ((self.tcp, self._tcp_server, self._tcp_thread),
-                                            (bool(self.sock), self._sock_server, self._sock_thread)) if enabled)
+                                            (unix_socket_enabled(self), self._sock_server, self._sock_thread)) if enabled)
 
     def url(self) -> str:
         parts = []
         if self.tcp:
             parts.append(f"http://{self.host}:{self.port}")
-        if self.sock:
+        if unix_socket_enabled(self):
             parts.append(f"unix://{self.sock}")
         return " | ".join(parts) if parts else "(none)"
 
