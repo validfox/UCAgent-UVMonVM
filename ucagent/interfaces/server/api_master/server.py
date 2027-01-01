@@ -1051,7 +1051,7 @@ class MasterApiServer(
                     alive = _is_pid_alive(pid)
                     runtime_exit_detected = bool(pid) and not alive
 
-                if runtime_exit_detected and launch_mode == "process" and pid:
+                if runtime_exit_detected and launch_mode == "process" and pid and hasattr(os, "killpg"):
                     try:
                         os.killpg(int(pid), 0)
                     except ProcessLookupError:
@@ -1585,7 +1585,10 @@ class MasterApiServer(
             return
         sig = signal.SIGKILL if force else signal.SIGTERM
         try:
-            os.killpg(pid, sig)
+            if hasattr(os, "killpg"):
+                os.killpg(pid, sig)
+            else:
+                os.kill(pid, sig)
         except OSError:
             try:
                 os.kill(pid, sig)

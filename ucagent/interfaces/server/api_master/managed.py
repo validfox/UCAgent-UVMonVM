@@ -1,9 +1,9 @@
 """Workflow preparation, execution history and evidence within the Master task queue."""
 from __future__ import annotations
-
 import copy
 import json
 import logging
+import os
 from pathlib import Path
 import time
 import uuid
@@ -17,6 +17,19 @@ from ucagent.util.workspace_identity import controller_lock, read_workspace_iden
 from ucagent.runtime.executions import saved_snapshot
 from ucagent.runtime.workspace_preparation import preparation_options, resolve_task_workflow
 from ucagent.core.workspace.preparation import preparation_manifest, preparation_digest
+
+
+def single_launch_defaults(req):
+    """Default a Web-managed Single launch; the web console needs POSIX PTY support (fcntl/pty).
+
+    On Windows ``--web-console`` makes the child fail immediately with
+    ``No module named 'fcntl'``, so a recorded flag from an earlier attempt is dropped too.
+    """
+    if os.name == "nt":
+        req.pop("web_console", None)
+    else:
+        req.setdefault("web_console", True)
+    return req
 
 
 class ManagedWorkflowMixin:
@@ -287,7 +300,7 @@ class ManagedWorkflowMixin:
         if req["agent_role"] == "single":
             req.update(agent_mode="single", use_zip_workspace=False)
             req.setdefault("loop", True)
-            req.setdefault("web_console", True)
+            single_launch_defaults(req)
             req.setdefault("exit_on_completion", False)
         return ws, {"workspace_dir": str(path),
                     "dut_name": req["dut_name"], "main_verilog_path": "", "use_zip_workspace": False}
