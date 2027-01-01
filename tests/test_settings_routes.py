@@ -24,10 +24,17 @@ def test_settings_page_and_defaults(tmp_path, monkeypatch):
     client, _ = _make_client(tmp_path, monkeypatch)
     page = client.get("/settings/")
     assert page.status_code == 200 and "模型" in page.text and "backend" in page.text
+    # page chrome (shared theme/script must be loaded, save button present; no stale JS id typo)
+    assert "/static/share/ucagent-shell.js" in page.text and "UCAgentShell.init" in page.text
+    assert 'id="saveBtn"' in page.text and "cleanKey" not in page.text
     config = client.get("/api/settings/model")
     assert config.status_code == 200
     data = config.json()["data"]
-    assert data["backend"] == "opencode" and data["api_mode"] == "auto"
+    # usable defaults (local Ollama Qwen) are shown when nothing is saved yet
+    assert data["backend"] == "langchain" and data["api_mode"] == "chat_completions"
+    assert data["model_name"] == "qwen3:8b" and data["api_base"] == "http://127.0.0.1:11434/v1"
+    assert data["configured"]["backend"] is False and data["configured"]["model_name"] is False
+    assert data["defaults"]["model_name"] == "qwen3:8b"
     assert data["api_key_set"] is False and data["api_key_masked"] == ""
     assert "langchain" in data["backends"] and "chat_completions" in data["api_modes"]
 

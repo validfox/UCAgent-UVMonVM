@@ -11,10 +11,11 @@
 body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,sans-serif}
 header{display:flex;align-items:center;gap:16px;padding:14px 24px;background:var(--surface);border-bottom:1px solid var(--border)}
 header .spacer{flex:1}
-main{max-width:900px;margin:0 auto;padding:22px 24px 30px;display:grid;gap:18px}
-.section{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:18px;display:grid;gap:14px}
+main{max-width:900px;margin:0 auto;padding:22px 24px 30px;display:grid;grid-template-columns:minmax(0,1fr);gap:18px}
+.section{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:18px;display:grid;grid-template-columns:minmax(0,1fr);gap:14px;min-width:0}
 .section h2{margin:0;font-size:16px;font-weight:650}
-.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px}
+.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:13px}
+.fields > *{min-width:0}
 .fields .full{grid-column:1/-1}
 label{display:grid;gap:6px;color:var(--text-dim);font-size:12px;min-width:0}
 input,select{padding:8px 11px;border-radius:10px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font:inherit;width:100%}
@@ -25,9 +26,9 @@ button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 button:disabled{opacity:.5;cursor:not-allowed}
 .status{font-size:13px;color:var(--text-dim);min-height:20px}
 .status.ok{color:var(--ok,#2e7d32)} .status.err{color:var(--err,#c62828)}
-code,pre{font-family:ui-monospace,Consolas,monospace}
+code,pre{font-family:ui-monospace,Consolas,monospace;overflow-wrap:anywhere}
 pre{margin:0;padding:10px;border-radius:10px;background:var(--surface2);overflow:auto;max-height:220px;white-space:pre-wrap}
-.muted{color:var(--text-dim);font-size:12px}
+.muted{color:var(--text-dim);font-size:12px;overflow-wrap:anywhere}
 </style>
 </head>
 <body>
@@ -75,6 +76,7 @@ pre{margin:0;padding:10px;border-radius:10px;background:var(--surface2);overflow
       <span id="status" class="status" aria-live="polite"></span>
     </div>
     <div class="muted" id="envNote"></div>
+    <div class="muted" id="defaultNote"></div>
   </section>
 
   <section class="section" aria-labelledby="example-title">
@@ -138,10 +140,14 @@ async function load() {
     $('modelName').value = data.model_name || '';
     $('apiBase').value = data.api_base || '';
     $('reasoningEffort').value = data.reasoning_effort || '';
-    $('cleanKey').checked = false;
     $('clearKey').checked = false;
     $('apiKey').value = '';
-    $('apiKey').placeholder = data.api_key_set ? ('已保存：' + data.api_key_masked + '（留空 = 不修改）') : '未设置（输入后保存）';
+    $('apiKey').placeholder = data.api_key_set ? ('已保存：' + data.api_key_masked + '（留空 = 不修改）') : '未设置（本地 Ollama 可填 ollama）';
+    const configured = data.configured || {};
+    const missing = ['backend', 'model_name', 'api_base', 'api_mode'].filter(key => !configured[key]);
+    $('defaultNote').textContent = missing.length
+      ? '当前显示默认示例值（本地 Ollama qwen3:8b）；点击“保存”后才会写入 setting.yaml。'
+      : '';
     const env = data.env_override || {};
     const active = Object.keys(env).filter(key => env[key]);
     $('envNote').textContent = active.length
@@ -183,5 +189,8 @@ window.addEventListener('DOMContentLoaded', () => {
   load();
 });
 </script>
+<footer id="uc-shell-footer" class="uc-shell-footer"></footer>
+<script src="/static/share/ucagent-shell.js"></script>
+<script>window.UCAgentShell.init({actionsSelector:'.uc-shell-actions',metaUrl:'/api/ui-meta'});</script>
 </body>
 </html>

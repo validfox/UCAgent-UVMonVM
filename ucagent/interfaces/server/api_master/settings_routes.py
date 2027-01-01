@@ -22,6 +22,13 @@ from ucagent.interfaces.server.api_master.common import (
 
 MODEL_BACKENDS = ("langchain", "opencode", "claude", "copilot", "qwen", "kilo", "codex", "blank")
 API_MODES = ("auto", "responses", "chat_completions")
+# Usable defaults shown/saved when the user has not configured anything yet (local Ollama Qwen).
+MODEL_DEFAULTS = {
+    "backend": "langchain",
+    "model_name": "qwen3:8b",
+    "api_base": "http://127.0.0.1:11434/v1",
+    "api_mode": "chat_completions",
+}
 
 
 def _user_setting_path() -> Path:
@@ -85,16 +92,25 @@ def _model_state() -> Dict[str, Any]:
     openai_cfg = agent.get("openai") if isinstance(agent.get("openai"), dict) else {}
     api_key = str(openai_cfg.get("openai_api_key") or "")
     env_keys = ("OPENAI_MODEL", "OPENAI_API_BASE", "OPENAI_API_KEY", "OPENAI_API_MODE")
+    saved_backend = str(backend.get("key_name") or "").strip()
+    saved_model = str(openai_cfg.get("model_name") or "").strip()
+    saved_base = str(openai_cfg.get("openai_api_base") or "").strip()
+    saved_mode = str(openai_cfg.get("api_mode") or "").strip()
     return {
         "path": str(path),
-        "backend": str(backend.get("key_name") or "opencode"),
+        "backend": saved_backend or MODEL_DEFAULTS["backend"],
         "model_type": str(agent.get("model_type") or "openai"),
-        "model_name": str(openai_cfg.get("model_name") or ""),
-        "api_base": str(openai_cfg.get("openai_api_base") or ""),
-        "api_mode": str(openai_cfg.get("api_mode") or "auto"),
+        "model_name": saved_model or MODEL_DEFAULTS["model_name"],
+        "api_base": saved_base or MODEL_DEFAULTS["api_base"],
+        "api_mode": saved_mode or MODEL_DEFAULTS["api_mode"],
         "reasoning_effort": str(openai_cfg.get("reasoning_effort") or ""),
         "api_key_set": bool(api_key),
         "api_key_masked": _mask_secret(api_key),
+        "configured": {
+            "backend": bool(saved_backend), "model_name": bool(saved_model),
+            "api_base": bool(saved_base), "api_mode": bool(saved_mode), "api_key": bool(api_key),
+        },
+        "defaults": dict(MODEL_DEFAULTS),
         "env_override": {key: bool(os.environ.get(key)) for key in env_keys},
         "backends": list(MODEL_BACKENDS),
         "api_modes": list(API_MODES),
@@ -124,10 +140,11 @@ def register_settings_routes(app, master, check_password) -> None:
         data = _read_yaml(path)
         agent = _section(data, "common", "agent")
 
-        backend = str(body.get("backend") or agent.get("backend", {}).get("key_name") or "opencode").strip()
+        saved_backend = agent.get("backend") if isinstance(agent.get("backend"), dict) else {}
+        backend = str(body.get("backend") or saved_backend.get("key_name") or MODEL_DEFAULTS["backend"]).strip()
         if backend not in MODEL_BACKENDS:
             raise HTTPException(400, f"backend must be one of {list(MODEL_BACKENDS)}")
-        api_mode = str(body.get("api_mode") or "auto").strip()
+        api_mode = str(body.get("api_mode") or MODEL_DEFAULTS["api_mode"]).strip()
         if api_mode not in API_MODES:
             raise HTTPException(400, f"api_mode must be one of {list(API_MODES)}")
 
