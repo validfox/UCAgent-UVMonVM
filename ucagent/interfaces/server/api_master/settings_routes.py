@@ -19,6 +19,7 @@ from ucagent.interfaces.server.api_master.common import (
     HTMLResponse,
     HTTPException,
 )
+from ucagent.util.models import is_local_openai_base
 
 MODEL_BACKENDS = ("langchain", "opencode", "claude", "copilot", "qwen", "kilo", "codex", "blank")
 API_MODES = ("auto", "responses", "chat_completions")
@@ -91,6 +92,7 @@ def _model_state() -> Dict[str, Any]:
     backend = agent.get("backend") if isinstance(agent.get("backend"), dict) else {}
     openai_cfg = agent.get("openai") if isinstance(agent.get("openai"), dict) else {}
     api_key = str(openai_cfg.get("openai_api_key") or "")
+    model_kwargs = openai_cfg.get("model_kwargs") if isinstance(openai_cfg.get("model_kwargs"), dict) else {}
     env_keys = ("OPENAI_MODEL", "OPENAI_API_BASE", "OPENAI_API_KEY", "OPENAI_API_MODE")
     saved_backend = str(backend.get("key_name") or "").strip()
     saved_model = str(openai_cfg.get("model_name") or "").strip()
@@ -106,6 +108,10 @@ def _model_state() -> Dict[str, Any]:
         "reasoning_effort": str(openai_cfg.get("reasoning_effort") or ""),
         "api_key_set": bool(api_key),
         "api_key_masked": _mask_secret(api_key),
+        # The framework default stop "." truncates local thinking models; loopback endpoints
+        # ignore it automatically, other endpoints can opt out through this flag.
+        "disable_default_stop": model_kwargs.get("stop") == "@delete",
+        "local_endpoint": is_local_openai_base(saved_base or MODEL_DEFAULTS["api_base"]),
         "configured": {
             "backend": bool(saved_backend), "model_name": bool(saved_model),
             "api_base": bool(saved_base), "api_mode": bool(saved_mode), "api_key": bool(api_key),
@@ -157,6 +163,18 @@ def register_settings_routes(app, master, check_password) -> None:
         openai_cfg["api_mode"] = api_mode
         if "reasoning_effort" in body:
             openai_cfg["reasoning_effort"] = str(body.get("reasoning_effort") or "").strip()
+        if "disable_default_stop" in body:
+            model_kwargs = openai_cfg.get("model_kwargs")
+            if not isinstance(model_kwargs, dict):
+                model_kwargs = {}
+            if body.get("disable_default_stop"):
+                model_kwargs["stop"] = "@delete"
+            else:
+                model_kwargs.pop("stop", None)
+            if model_kwargs:
+                openai_cfg["model_kwargs"] = model_kwargs
+            else:
+                openai_cfg.pop("model_kwargs", None)
         api_key = body.get("api_key")
         if body.get("clear_api_key"):
             openai_cfg["openai_api_key"] = ""

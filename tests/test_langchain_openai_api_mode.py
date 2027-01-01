@@ -299,6 +299,47 @@ def test_responses_content_blocks_render_without_protocol_dicts():
     assert message_display_text(AIMessage(content=content)) == "Reasoning summary. Final answer."
 
 
+def test_local_thinking_endpoint_ignores_default_stop(monkeypatch):
+    """The default stop '.' truncates local thinking models (Ollama qwen3) to empty content."""
+    captured = {}
+
+    class _FakeChatOpenAI:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+    monkeypatch.setattr("langchain_openai.ChatOpenAI", _FakeChatOpenAI)
+    cfg = Config(
+        {'seed': 7, 'common': {'agent': {'openai': {
+            'model_name': 'qwen3-8b-32k', 'openai_api_key': 'ollama',
+            'openai_api_base': 'http://127.0.0.1:11434/v1', 'api_mode': 'chat_completions',
+            'model_kwargs': {'stop': ['.']}}}}}
+    )
+    cfg = resolve_agent_config(cfg)
+    cfg.un_freeze()
+
+    get_chat_model_openai(cfg, callbacks=None, rate_limiter=None, api_mode="chat_completions")
+
+    assert captured["openai_api_base"] == "http://127.0.0.1:11434/v1"
+    assert captured["stop"] is None
+    assert "stop" not in (captured.get("model_kwargs") or {})
+
+
+def test_remote_endpoint_keeps_configured_stop(monkeypatch):
+    captured = {}
+
+    class _FakeChatOpenAI:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+    monkeypatch.setattr("langchain_openai.ChatOpenAI", _FakeChatOpenAI)
+    cfg = _config()
+    cfg.agent.openai.model_kwargs = {"stop": ["."]}
+
+    get_chat_model_openai(cfg, callbacks=None, rate_limiter=None, api_mode="chat_completions")
+
+    assert captured["stop"] == ["."]
+
+
 def test_default_openai_mode_environment_values_parse(monkeypatch):
     setting_path = Path(__file__).parents[1] / "ucagent" / "setting.yaml"
     monkeypatch.delenv("OPENAI_API_MODE", raising=False)

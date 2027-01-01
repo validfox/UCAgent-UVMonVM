@@ -4,12 +4,36 @@
 from typing import Any
 import os
 from concurrent.futures import CancelledError
+from urllib.parse import urlsplit
 from .config import Config
 from langchain_core.rate_limiters import InMemoryRateLimiter
 from ucagent.util.log import echo_g, warning
 
 
 OPENAI_API_MODES = {"auto", "responses", "chat_completions"}
+# Framework default in ucagent/setting.yaml (``common.agent.openai.model_kwargs.stop``).
+DEFAULT_OPENAI_STOP = ["."]
+LOCAL_OPENAI_HOSTS = {"localhost", "127.0.0.1", "::1", "0.0.0.0", "host.docker.internal"}
+
+
+def is_local_openai_base(api_base) -> bool:
+    """Whether an OpenAI-compatible base URL points at a model server on this machine."""
+    if not api_base:
+        return False
+    try:
+        host = (urlsplit(str(api_base)).hostname or "").lower()
+    except ValueError:
+        return False
+    return host in LOCAL_OPENAI_HOSTS or host.startswith("127.")
+
+
+def default_stop_breaks_thinking(api_base, stop) -> bool:
+    """The default ``stop: ["."]`` truncates local thinking models (Ollama qwen3 etc.).
+
+    Those servers stream reasoning and the final answer through the same choice; stopping at
+    the first period ends generation inside the reasoning and returns empty content.
+    """
+    return stop == DEFAULT_OPENAI_STOP and is_local_openai_base(api_base)
 
 
 def get_chat_model_openai(
@@ -48,7 +72,15 @@ def get_chat_model_openai(
             kw.pop(key, None)
     model_kwargs = kw.get("model_kwargs")
     if isinstance(model_kwargs, dict) and "stop" in model_kwargs:
-        kw.setdefault("stop", model_kwargs.pop("stop"))
+        stop = model_kwargs.pop("stop")
+        if "stop" not in kw:
+            if default_stop_breaks_thinking(kw.get("openai_api_base"), stop):
+                warning(
+                    "Ignoring the default OpenAI stop '.' for the local endpoint "
+                    f"{kw.get('openai_api_base')}: thinking models would stop inside their reasoning."
+                )
+                stop = None
+            kw["stop"] = stop
         if not model_kwargs:
             kw.pop("model_kwargs")
     if "seed" not in kw and not (

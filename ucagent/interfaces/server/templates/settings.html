@@ -69,6 +69,10 @@ pre{margin:0;padding:10px;border-radius:10px;background:var(--surface2);overflow
         <input type="checkbox" id="clearKey" style="width:14px;height:14px;margin:0;accent-color:var(--accent)">
         清除已保存的 API Key
       </label>
+      <label style="display:flex;align-items:center;gap:8px;color:var(--text);align-self:end">
+        <input type="checkbox" id="disableStop" style="width:14px;height:14px;margin:0;accent-color:var(--accent)">
+        不发送默认 stop "."（思考型/本地模型建议；本机端点会自动忽略）
+      </label>
     </div>
     <div class="row">
       <button type="button" id="saveBtn" class="primary">保存</button>
@@ -77,6 +81,7 @@ pre{margin:0;padding:10px;border-radius:10px;background:var(--surface2);overflow
     </div>
     <div class="muted" id="envNote"></div>
     <div class="muted" id="defaultNote"></div>
+    <div class="muted" id="stopNote"></div>
   </section>
 
   <section class="section" aria-labelledby="example-title">
@@ -141,6 +146,10 @@ async function load() {
     $('apiBase').value = data.api_base || '';
     $('reasoningEffort').value = data.reasoning_effort || '';
     $('clearKey').checked = false;
+    $('disableStop').checked = !!data.disable_default_stop;
+    $('stopNote').textContent = data.local_endpoint
+      ? '当前是本机模型端点（localhost/127.0.0.1）：框架默认 stop "." 会被自动忽略，避免思考型模型（如 qwen3）在句点处截断并返回空内容。'
+      : '';
     $('apiKey').value = '';
     $('apiKey').placeholder = data.api_key_set ? ('已保存：' + data.api_key_masked + '（留空 = 不修改）') : '未设置（本地 Ollama 可填 ollama）';
     const configured = data.configured || {};
@@ -167,6 +176,7 @@ async function save() {
     api_mode: $('apiMode').value,
     reasoning_effort: $('reasoningEffort').value.trim(),
     clear_api_key: $('clearKey').checked,
+    disable_default_stop: $('disableStop').checked,
   };
   const key = $('apiKey').value.trim();
   if (key) body.api_key = key;

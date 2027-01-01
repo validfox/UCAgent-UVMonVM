@@ -87,6 +87,32 @@ def test_invalid_backend_or_api_mode_is_rejected(tmp_path, monkeypatch):
     assert bad_mode.status_code == 400 and "api_mode must be one of" in bad_mode.json()["detail"]
 
 
+def test_disable_default_stop_checkbox_round_trip(tmp_path, monkeypatch):
+    """The settings page can opt out of the framework default stop '.' for non-loopback endpoints."""
+    client, target = _make_client(tmp_path, monkeypatch)
+    saved = client.post("/api/settings/model", json={
+        "backend": "langchain", "model_name": "qwen3-8b-32k", "api_base": "http://192.168.1.9:11434/v1",
+        "api_mode": "chat_completions", "disable_default_stop": True}).json()["data"]
+    assert saved["disable_default_stop"] is True and saved["local_endpoint"] is False
+    assert yaml.safe_load(target.read_text(encoding="utf-8"))["common"]["agent"]["openai"]["model_kwargs"] == {
+        "stop": "@delete"}
+
+    saved = client.post("/api/settings/model", json={
+        "backend": "langchain", "model_name": "qwen3-8b-32k", "api_base": "http://192.168.1.9:11434/v1",
+        "api_mode": "chat_completions", "disable_default_stop": False}).json()["data"]
+    assert saved["disable_default_stop"] is False
+    assert "model_kwargs" not in yaml.safe_load(target.read_text(encoding="utf-8"))["common"]["agent"]["openai"]
+
+
+def test_local_endpoint_reported_for_loopback_base(tmp_path, monkeypatch):
+    client, _ = _make_client(tmp_path, monkeypatch)
+    data = client.get("/api/settings/model").json()["data"]
+    assert data["local_endpoint"] is True and data["disable_default_stop"] is False
+    client.post("/api/settings/model", json={
+        "backend": "langchain", "model_name": "m", "api_base": "https://api.example.com/v1", "api_mode": "auto"})
+    assert client.get("/api/settings/model").json()["data"]["local_endpoint"] is False
+
+
 def test_env_override_flags_reported(tmp_path, monkeypatch):
     client, _ = _make_client(tmp_path, monkeypatch)
     monkeypatch.setenv("OPENAI_MODEL", "qwen3:8b")

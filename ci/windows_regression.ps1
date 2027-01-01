@@ -10,6 +10,6 @@ try {
     tests/test_remote_ssh.py tests/test_remote_preflight.py tests/test_remote_cshrc.py `
     tests/test_public_api.py tests/test_plugin_import_boundaries.py tests/test_runtime_contract.py `
     tests/test_uvmonvm_packaging.py tests/test_settings_routes.py tests/test_linked_workspace_roots.py `
-    tests/test_execution_owner.py
+    tests/test_execution_owner.py tests/test_langchain_openai_api_mode.py tests/test_langchain_message_accounting.py
   exit $LASTEXITCODE
 } finally { Pop-Location }
