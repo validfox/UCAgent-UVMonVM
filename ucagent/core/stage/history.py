@@ -5,6 +5,7 @@ import os
 
 from ucagent.core.workspace.files import WorkspaceFiles, WorkspaceAccessError
 from ucagent.util import diff_ops
+from ucagent.util import file_policy
 from ucagent.util import functions as fc
 from ucagent.util.functions import find_files_by_pattern
 
@@ -49,10 +50,23 @@ class StageHistory:
                 "commit_message": self.commit_meta.get("message"),
                 "commit_has_changes": has_changes}
 
+    def _linked_output(self):
+        """Return (entry, target) when the output directory is a declared workspace link (adopt mode)."""
+        entry = str(self.hist_src_dir or "").replace("\\", "/").strip("/")
+        if not entry:
+            return None
+        target = file_policy.workspace_links(self.workspace).get(entry)
+        return (entry, target) if target else None
+
     def workspace_content(self, file_path):
         """Read regular-file bytes or symlink text without following link targets."""
+        linked = self._linked_output()
+        root, inner = self.workspace, file_path
+        normalized = str(file_path).replace("\\", "/")
+        if linked and (normalized == linked[0] or normalized.startswith(linked[0] + "/")):
+            root, inner = linked[1], normalized[len(linked[0]):].lstrip("/")
         try:
-            data, mode = diff_ops._read_worktree_node(self.workspace, file_path)
+            data, mode = diff_ops._read_worktree_node(root, inner)
         except (ValueError, OSError) as error:
             return {"is_text": False, "content": "", "diff": "", "error": str(error)}
         if mode != 0o120000 and not diff_ops._is_text_file(data):
@@ -112,18 +126,36 @@ class StageHistory:
         files = WorkspaceFiles(self.workspace)
         target = os.path.abspath(os.path.join(files.root, file_path))
         parent = os.path.dirname(target)
-        files.path(os.path.relpath(parent, files.root))
-        if os.path.realpath(parent) != parent:
+        relative_parent = os.path.relpath(parent, files.root)
+        real_parent = os.path.realpath(parent)
+        linked = self._linked_output() if real_parent != parent else None
+        if linked:
+            normalized_parent = relative_parent.replace("\\", "/")
+            if normalized_parent == linked[0] or normalized_parent.startswith(linked[0] + "/"):
+                try:
+                    from pathlib import Path
+
+                    Path(real_parent).relative_to(Path(linked[1]))
+                except ValueError:
+                    pass
+                else:
+                    return os.path.relpath(target, files.root)
+        files.path(relative_parent)
+        if real_parent != parent:
             raise WorkspaceAccessError("invalid_path", "History paths must not have symlink parents")
         return os.path.relpath(target, files.root)
 
     def workspace_changes(self):
         """Compare output node identities with history without reading symlink targets."""
         files = WorkspaceFiles(self.workspace)
-        source = os.path.abspath(os.path.join(files.root, self.hist_src_dir))
-        if os.path.realpath(source) != source:
-            raise ValueError("History source must be a real directory without symlink ancestors")
-        src_path = files.path(self.hist_src_dir)
+        linked = self._linked_output()
+        if linked:
+            src_path = linked[1]
+        else:
+            source = os.path.abspath(os.path.join(files.root, self.hist_src_dir))
+            if os.path.realpath(source) != source:
+                raise ValueError("History source must be a real directory without symlink ancestors")
+            src_path = files.path(self.hist_src_dir)
         if not os.path.isdir(src_path) or not os.path.isdir(self.hist_sav_dir):
             return {}
         repo = diff_ops.git.Repo(self.hist_sav_dir)

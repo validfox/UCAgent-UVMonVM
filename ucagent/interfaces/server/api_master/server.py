@@ -1583,7 +1583,10 @@ class MasterApiServer(
         pid = task.get("pid")
         if not pid:
             return
-        sig = signal.SIGKILL if force else signal.SIGTERM
+        # Windows has no SIGKILL and os.kill(pid, 0) would dispatch CTRL_C_EVENT; terminate uses SIGTERM.
+        sig = signal.SIGTERM
+        if force:
+            sig = getattr(signal, "SIGKILL", signal.SIGTERM)
         try:
             if hasattr(os, "killpg"):
                 os.killpg(pid, sig)

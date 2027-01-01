@@ -19,36 +19,15 @@ def _owner_file(tmp_path, monkeypatch, pid):
     return workspace, data
 
 
-def test_windows_stale_pid_error_reads_as_not_running(tmp_path, monkeypatch):
-    """Windows raises a plain OSError (WinError 87) for a missing PID instead of ProcessLookupError."""
+def test_dead_pid_reads_as_not_running(tmp_path, monkeypatch):
+    """A finished process keeps only its identity fields; liveness goes through process_alive."""
     workspace, data = _owner_file(tmp_path, monkeypatch, pid=4321)
-
-    def kill(pid, sig):
-        raise OSError(22, "The parameter is incorrect", None, 87)
-
-    monkeypatch.setattr(executions.os, "kill", kill)
-    owner = execution_owner(workspace)
-    assert owner == {"workspace": data["workspace"], "client_id": data["client_id"], "role": "single"}
-
-
-def test_process_lookup_error_reads_as_not_running(tmp_path, monkeypatch):
-    workspace, data = _owner_file(tmp_path, monkeypatch, pid=4321)
-
-    def kill(pid, sig):
-        raise ProcessLookupError
-
-    monkeypatch.setattr(executions.os, "kill", kill)
+    monkeypatch.setattr(executions, "process_alive", lambda pid: False)
     assert execution_owner(workspace) == {
         "workspace": data["workspace"], "client_id": data["client_id"], "role": "single"}
 
 
-def test_access_denied_and_live_pid_keep_the_owner_alive(tmp_path, monkeypatch):
+def test_live_pid_keeps_the_owner_alive(tmp_path, monkeypatch):
     workspace, data = _owner_file(tmp_path, monkeypatch, pid=4321)
-    monkeypatch.setattr(executions.os, "kill", lambda pid, sig: None)
-    assert execution_owner(workspace) == data
-
-    def denied(pid, sig):
-        raise PermissionError(13, "Access is denied")
-
-    monkeypatch.setattr(executions.os, "kill", denied)
+    monkeypatch.setattr(executions, "process_alive", lambda pid: True)
     assert execution_owner(workspace) == data

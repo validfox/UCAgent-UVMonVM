@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from ucagent.core.stage.history import StageHistory
 from ucagent.core.tools.fileops import EditTextFile, FindFiles, ReadTextFile
 from ucagent.core.workspace.preparation import WorkspacePreparation
 from ucagent.util.file_policy import WORKSPACE_LINKS_MANIFEST
@@ -101,3 +102,15 @@ def test_recording_the_same_link_twice_is_harmless(tmp_path):
     other.mkdir()
     with pytest.raises(ValueError, match="not a link to"):
         ctx.link(other, workspace / "ai-docs")
+
+
+def test_stage_history_reads_a_declared_linked_output(tmp_path):
+    """Stage history/outcome preview accepts the declared linked output directory (adopt mode)."""
+    project, workspace = _linked_workspace(tmp_path)
+    (project / "ai-docs" / "notes.md").write_text("linked\n", encoding="utf-8")
+    history = StageHistory(str(workspace), str(workspace / ".ucagent" / "history"), ["ai-docs/notes.md"], {},
+                           "ai-docs", [])
+    assert history.workspace_changes() == {}
+    payload = history.current_file("ai-docs/notes.md")
+    assert str(payload.get("content", "")).strip() == "linked"
+    assert "symlink" not in str(payload.get("error") or "")

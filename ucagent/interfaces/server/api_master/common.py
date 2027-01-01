@@ -13,7 +13,7 @@ import socket
 import time
 from typing import Any, Deque, Dict, List, Optional, Tuple
 from ucagent.util.config import load_yaml_with_env_vars
-from ucagent.util.functions import find_available_port, is_port_free, replace_bash_var
+from ucagent.util.functions import find_available_port, is_port_free, process_alive, replace_bash_var
 from ucagent.util.log import echo_g
 
 
@@ -163,13 +163,10 @@ def _mask_secret(value: str) -> str:
 
 
 def _is_pid_alive(pid: Optional[int]) -> bool:
+    """Check liveness without os.kill(pid, 0): on Windows that sends CTRL_C_EVENT."""
     if not pid:
         return False
-    try:
-        os.kill(pid, 0)
-        return True
-    except OSError:
-        return False
+    return process_alive(pid)
 
 
 def _rewrite_html(content: str, replacements: Dict[str, str]) -> str:

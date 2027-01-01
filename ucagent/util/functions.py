@@ -1513,6 +1513,43 @@ def process_bash_cmd(
     return code, output_lines, result["reason"] == "cancelled"
 
 
+def process_alive(pid) -> bool:
+    """Check whether a process exists without signalling it or its console.
+
+    Windows ``os.kill(pid, 0)`` is not a liveness probe: CPython dispatches signal 0 as
+    CTRL_C_EVENT (value 0), so the target console receives a Ctrl+C event - which cancels a
+    running model operation in UCAgent. Use OpenProcess/GetExitCodeProcess there instead.
+    """
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return ctypes.get_last_error() == 5  # ERROR_ACCESS_DENIED: exists, other user
+        try:
+            code = wintypes.DWORD()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return False
+            return code.value == 259  # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
 def local_ip() -> str:
     """Best-effort local IP (non-loopback)."""
     try:

@@ -8,6 +8,7 @@ import shutil
 import time
 
 from ucagent.util.persistence import atomic_json
+from ucagent.util.functions import process_alive
 from ucagent.util.workspace_identity import is_numbered_task_id, workspace_path, read_workspace_identity
 from ucagent.util.redaction import redact_config
 from ucagent.runtime.agent_view import freeze_display, task_status
@@ -42,19 +43,8 @@ def execution_owner(workspace):
     data = json.loads(path.read_text(encoding="utf-8"))
     if data["workspace"] != str(root):
         raise ValueError("Workspace owner identity mismatch")
-    if "pid" in data:
-        try:
-            os.kill(data["pid"], 0)
-        except ProcessLookupError:
-            return {key: data[key] for key in ("workspace", "client_id", "role")}
-        except PermissionError:
-            pass  # the process exists but belongs to another user
-        except OSError:
-            if os.name != "nt":
-                raise
-            # Windows reports a missing PID as a plain OSError (e.g. WinError 87) instead of
-            # ProcessLookupError; only an access denial means the owner is still alive.
-            return {key: data[key] for key in ("workspace", "client_id", "role")}
+    if "pid" in data and not process_alive(data["pid"]):
+        return {key: data[key] for key in ("workspace", "client_id", "role")}
     return data
 
 
