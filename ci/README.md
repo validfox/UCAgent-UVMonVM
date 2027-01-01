@@ -16,7 +16,7 @@
   tests/test_uvmonvm_packaging.py
 ```
 
-- 期望：全部通过（2026-12-31 本机实测 **121 passed**：uvmonvm 41 + 远程 6 个测试文件 + public_api + boundary + runtime_contract + packaging）。
+- 期望：全部通过（2026-12-31 本机实测 **129 passed**：uvmonvm 49 + 远程 6 个测试文件 + public_api + boundary + runtime_contract + packaging）。
 - 也可直接跑脚本：`powershell -File ci/windows_regression.ps1 -Python <py>`。
 - **注意**：不要用「整个 `pytest tests`」当 Windows 门禁——存量的平台相关用例在 Windows 上本来就失败（与本 fork 无关），已知类别：
   - `os.symlink` 权限（WinError 1314）类（如 `test_workspace_access.py` 的 symlink 用例）；
