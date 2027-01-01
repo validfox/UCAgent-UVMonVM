@@ -2066,4 +2066,6 @@ class RoutesMixin:
 
         from ucagent.interfaces.server.api_master.remote_routes import register_remote_routes
         register_remote_routes(app, self, _check_password)
+        from ucagent.interfaces.server.api_master.settings_routes import register_settings_routes
+        register_settings_routes(app, self, _check_password)
         return app

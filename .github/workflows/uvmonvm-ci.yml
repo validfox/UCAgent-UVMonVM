@@ -45,7 +45,7 @@ jobs:
             tests/test_remote_run.py tests/test_remote_cli_and_routes.py tests/test_remote_result.py \
             tests/test_remote_ssh.py tests/test_remote_preflight.py tests/test_remote_cshrc.py \
             tests/test_public_api.py tests/test_plugin_import_boundaries.py tests/test_runtime_contract.py \
-            tests/test_uvmonvm_packaging.py
+            tests/test_uvmonvm_packaging.py tests/test_settings_routes.py
 
   windows-regression:
     name: Windows regression (Python 3.12)
@@ -64,7 +64,7 @@ jobs:
           python -m pip install -e . pytest
       - name: Run Windows regression list
         run: |
-          python -m pytest -q -ra ucagent/applications/UVMonVM/tests tests/test_remote_run.py tests/test_remote_cli_and_routes.py tests/test_remote_result.py tests/test_remote_ssh.py tests/test_remote_preflight.py tests/test_remote_cshrc.py tests/test_public_api.py tests/test_plugin_import_boundaries.py tests/test_runtime_contract.py tests/test_uvmonvm_packaging.py
+          python -m pytest -q -ra ucagent/applications/UVMonVM/tests tests/test_remote_run.py tests/test_remote_cli_and_routes.py tests/test_remote_result.py tests/test_remote_ssh.py tests/test_remote_preflight.py tests/test_remote_cshrc.py tests/test_public_api.py tests/test_plugin_import_boundaries.py tests/test_runtime_contract.py tests/test_uvmonvm_packaging.py tests/test_settings_routes.py
 
   package-check:
     name: Build sdist/wheel and verify bundled UVMonVM

@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>模型/API 设置 · UCAgent</title>
+<link rel="icon" type="image/svg+xml" href="/static/share/ucagent-favicon.svg">
+<link rel="stylesheet" href="/static/share/ucagent-shell.css">
+<style>
+[hidden]{display:none!important}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,sans-serif}
+header{display:flex;align-items:center;gap:16px;padding:14px 24px;background:var(--surface);border-bottom:1px solid var(--border)}
+header .spacer{flex:1}
+main{max-width:900px;margin:0 auto;padding:22px 24px 30px;display:grid;gap:18px}
+.section{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:18px;display:grid;gap:14px}
+.section h2{margin:0;font-size:16px;font-weight:650}
+.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px}
+.fields .full{grid-column:1/-1}
+label{display:grid;gap:6px;color:var(--text-dim);font-size:12px;min-width:0}
+input,select{padding:8px 11px;border-radius:10px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font:inherit;width:100%}
+.row{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap}
+button,.button{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:8px 14px;border:1px solid var(--border);border-radius:10px;background:var(--surface2);color:var(--text);font:inherit;text-decoration:none;cursor:pointer;white-space:nowrap}
+button:hover,.button:hover{border-color:var(--accent);color:var(--accent)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button:disabled{opacity:.5;cursor:not-allowed}
+.status{font-size:13px;color:var(--text-dim);min-height:20px}
+.status.ok{color:var(--ok,#2e7d32)} .status.err{color:var(--err,#c62828)}
+code,pre{font-family:ui-monospace,Consolas,monospace}
+pre{margin:0;padding:10px;border-radius:10px;background:var(--surface2);overflow:auto;max-height:220px;white-space:pre-wrap}
+.muted{color:var(--text-dim);font-size:12px}
+</style>
+</head>
+<body>
+<header>
+  <strong class="uc-shell-brand"><span class="uc-shell-brand-mark">UC</span><span>模型 / API 设置</span></strong>
+  <span class="spacer"></span>
+  <div class="uc-shell-actions">
+    <a class="button" href="/">Master</a>
+    <a class="button" href="/task/">Tasks</a>
+    <a class="button" href="/launch/">Launch</a>
+    <a class="button" href="/remote/">Remote</a>
+  </div>
+</header>
+<main>
+  <section class="section" aria-labelledby="model-title">
+    <h2 id="model-title">大模型 / API 配置（保存到用户级 setting.yaml）</h2>
+    <div class="muted">保存位置：<code id="cfgPath">~/.ucagent/setting.yaml</code>（写入 <code>common.agent.backend.key_name</code> + <code>common.agent.openai.*</code>；保存会重写该文件，文件内注释不保留）。环境变量 <code>OPENAI_MODEL</code>/<code>OPENAI_API_BASE</code>/<code>OPENAI_API_KEY</code>/<code>OPENAI_API_MODE</code> 若存在会覆盖此处配置（会在下方标出）。</div>
+    <div class="fields">
+      <label>后端 backend（<code>common.agent.backend.key_name</code>）
+        <select id="backend"></select>
+      </label>
+      <label>API 模式 api_mode
+        <select id="apiMode"></select>
+      </label>
+      <label class="full">模型名 model_name（如 qwen3:8b / gpt-4o-mini / ...）
+        <input id="modelName" placeholder="qwen3:8b" autocomplete="off">
+      </label>
+      <label class="full">API 地址 openai_api_base（OpenAI 兼容端点，如 http://127.0.0.1:11434/v1）
+        <input id="apiBase" placeholder="http://127.0.0.1:11434/v1" autocomplete="off">
+      </label>
+      <label class="full">API Key openai_api_key（不会回显明文；留空 = 不修改）
+        <input id="apiKey" type="password" placeholder="未设置（输入后保存）" autocomplete="new-password">
+      </label>
+      <label>reasoning_effort（可空；默认 xhigh，本地模型不支持时可清空）
+        <input id="reasoningEffort" placeholder="" autocomplete="off">
+      </label>
+      <label style="display:flex;align-items:center;gap:8px;color:var(--text);align-self:end">
+        <input type="checkbox" id="clearKey" style="width:14px;height:14px;margin:0;accent-color:var(--accent)">
+        清除已保存的 API Key
+      </label>
+    </div>
+    <div class="row">
+      <button type="button" id="saveBtn" class="primary">保存</button>
+      <button type="button" id="reloadBtn">重新读取</button>
+      <span id="status" class="status" aria-live="polite"></span>
+    </div>
+    <div class="muted" id="envNote"></div>
+  </section>
+
+  <section class="section" aria-labelledby="example-title">
+    <h2 id="example-title">常见配置示例</h2>
+    <pre id="examples">本地 Ollama（已启动 ollama serve）：
+  backend = langchain
+  model_name = qwen3:8b
+  api_base = http://127.0.0.1:11434/v1
+  api_key = ollama（随便填）
+  api_mode = chat_completions   （Ollama 无 Responses API）
+  reasoning_effort = （清空）
+
+OpenAI 兼容云服务：
+  backend = langchain
+  model_name = &lt;模型名&gt;
+  api_base = https://&lt;服务域名&gt;/v1
+  api_key = &lt;你的 key&gt;
+  api_mode = auto</pre>
+    <div class="muted">保存后重启 Master / 重新启动任务生效；启动任务时也可以命令行用 <code>--backend langchain</code> 指定后端。</div>
+  </section>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+
+async function api(path, options = {}) {
+  const response = await fetch(path, options);
+  const data = await response.json();
+  if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail || data));
+  return data;
+}
+
+function setStatus(message, kind = '') {
+  $('status').textContent = message;
+  $('status').className = 'status ' + kind;
+}
+
+function fillSelect(select, values, current) {
+  select.innerHTML = '';
+  for (const value of values) {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = value;
+    select.append(option);
+  }
+  if (current && !values.includes(current)) {
+    const option = document.createElement('option');
+    option.value = current;
+    option.textContent = current;
+    select.append(option);
+  }
+  select.value = current;
+}
+
+async function load() {
+  try {
+    const { data } = await api('/api/settings/model');
+    $('cfgPath').textContent = data.path;
+    fillSelect($('backend'), data.backends || [], data.backend);
+    fillSelect($('apiMode'), data.api_modes || [], data.api_mode);
+    $('modelName').value = data.model_name || '';
+    $('apiBase').value = data.api_base || '';
+    $('reasoningEffort').value = data.reasoning_effort || '';
+    $('cleanKey').checked = false;
+    $('clearKey').checked = false;
+    $('apiKey').value = '';
+    $('apiKey').placeholder = data.api_key_set ? ('已保存：' + data.api_key_masked + '（留空 = 不修改）') : '未设置（输入后保存）';
+    const env = data.env_override || {};
+    const active = Object.keys(env).filter(key => env[key]);
+    $('envNote').textContent = active.length
+      ? '检测到环境变量已设置（会覆盖本页配置）：' + active.join(', ')
+      : '';
+    setStatus('已读取当前配置', 'ok');
+  } catch (error) {
+    setStatus('读取失败：' + error.message, 'err');
+  }
+}
+
+async function save() {
+  const body = {
+    backend: $('backend').value,
+    model_name: $('modelName').value.trim(),
+    api_base: $('apiBase').value.trim(),
+    api_mode: $('apiMode').value,
+    reasoning_effort: $('reasoningEffort').value.trim(),
+    clear_api_key: $('clearKey').checked,
+  };
+  const key = $('apiKey').value.trim();
+  if (key) body.api_key = key;
+  $('saveBtn').disabled = true;
+  setStatus('保存中…');
+  try {
+    await api('/api/settings/model', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    await load();
+    setStatus('已保存到 ' + $('cfgPath').textContent + '（重启 Master / 新任务生效）', 'ok');
+  } catch (error) {
+    setStatus('保存失败：' + error.message, 'err');
+  } finally {
+    $('saveBtn').disabled = false;
+  }
+}
+
+window.addEventListener('DOMContentLoaded', () => {
+  $('saveBtn').onclick = save;
+  $('reloadBtn').onclick = load;
+  load();
+});
+</script>
+</body>
+</html>
