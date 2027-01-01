@@ -9,12 +9,14 @@ from ucagent.interfaces.server.api_master.server import MasterApiServer
 def test_single_web_console_default_only_on_posix(monkeypatch):
     """--web-console needs fcntl/pty; on Windows the flag must be dropped, even if recorded before."""
     monkeypatch.setattr(managed_module.os, "name", "nt")
-    assert "web_console" not in managed_module.single_launch_defaults({"web_console": True})
+    stripped = managed_module.single_launch_defaults({"web_console": True, "tui": True})
+    assert "web_console" not in stripped and "tui" not in stripped
 
     monkeypatch.setattr(managed_module.os, "name", "posix")
     assert managed_module.single_launch_defaults({})["web_console"] is True
-    request = {"web_console": "127.0.0.1:9000"}
-    assert managed_module.single_launch_defaults(request)["web_console"] == "127.0.0.1:9000"
+    request = {"web_console": "127.0.0.1:9000", "tui": True}
+    kept = managed_module.single_launch_defaults(request)
+    assert kept["web_console"] == "127.0.0.1:9000" and kept["tui"] is True
 
 
 def test_terminate_task_does_not_require_killpg():

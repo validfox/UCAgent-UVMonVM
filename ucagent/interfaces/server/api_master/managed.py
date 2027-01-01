@@ -20,13 +20,14 @@ from ucagent.core.workspace.preparation import preparation_manifest, preparation
 
 
 def single_launch_defaults(req):
-    """Default a Web-managed Single launch; the web console needs POSIX PTY support (fcntl/pty).
+    """Default a Web-managed Single launch; the web console and TUI need a POSIX terminal.
 
-    On Windows ``--web-console`` makes the child fail immediately with
-    ``No module named 'fcntl'``, so a recorded flag from an earlier attempt is dropped too.
+    On Windows ``--web-console`` makes the child fail immediately with ``No module named 'fcntl'``
+    and ``--tui`` (Textual) blocks without a real terminal, so both recorded flags are dropped.
     """
     if os.name == "nt":
         req.pop("web_console", None)
+        req.pop("tui", None)
     else:
         req.setdefault("web_console", True)
     return req

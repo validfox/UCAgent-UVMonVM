@@ -44,6 +44,7 @@ class LaunchRuntimeMixin:
             proc = subprocess.Popen(
                 task["resolved_command"],
                 cwd=task["workspace_dir"],
+                stdin=subprocess.DEVNULL if os.name == "nt" and not super_task else None,
                 stdout=stdout,
                 stderr=stderr,
                 text=True,
