@@ -38,6 +38,17 @@ def _check_stage(workspace: Path, name: str):
     return stage.do_check(is_complete=True)
 
 
+def _refresh_fingerprints(workspace: Path) -> None:
+    """Re-stamp every receipt.json with the current sources, as a fresh UvmRun would."""
+    from ucagent import remote_input_fingerprint
+
+    fingerprint = remote_input_fingerprint(str(workspace))
+    for meta in (workspace / "ai-docs" / "receipts").glob("*/receipt.json"):
+        data = json.loads(meta.read_text(encoding="utf-8"))
+        data.update(input_fingerprint=fingerprint, rtl_fingerprint=fingerprint, dv_fingerprint=fingerprint)
+        meta.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
 def test_walkthrough_preflight_to_delivery_passes_with_sample_workspace(tmp_path):
     workspace = build_valid_workspace(tmp_path / "ws")
     stages, _ = _load_stages(workspace)
@@ -125,6 +136,7 @@ def test_template_token_leftover_is_rejected(tmp_path):
     workspace = build_valid_workspace(tmp_path / "ws")
     package = workspace / "digital" / "dv" / "uvc" / "uart_uvc" / "uart_package.sv"
     package.write_text(package.read_text(encoding="utf-8") + "// xwing_legacy leftover\n", encoding="utf-8")
+    _refresh_fingerprints(workspace)
     ok, info = _check_stage(workspace, "env_generate")
     assert ok is False
     assert "xwing_legacy" in str(info)
@@ -134,6 +146,7 @@ def test_xwing_only_in_comment_text_is_not_flagged(tmp_path):
     workspace = build_valid_workspace(tmp_path / "ws")
     package = workspace / "digital" / "dv" / "uvc" / "uart_uvc" / "uart_package.sv"
     package.write_text(package.read_text(encoding="utf-8") + "// Derived from the xwing template\n", encoding="utf-8")
+    _refresh_fingerprints(workspace)
     ok, info = _check_stage(workspace, "env_generate")
     assert ok is True, info
 
@@ -234,3 +247,64 @@ def test_new_regression_list_zero_repeat_is_rejected(tmp_path):
     ok, info = _check_stage(workspace, "case_run")
     assert ok is False
     assert "repeat < 1" in str(info)
+
+
+def _baseline(workspace: Path) -> None:
+    """Run the preflight gate once so the protected-asset baseline is recorded."""
+    ok, info = _check_stage(workspace, "preflight")
+    assert ok is True, info
+
+
+def test_protected_asset_modified_after_preflight_is_rejected(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    _baseline(workspace)
+    (workspace / "digital" / "dv" / "sim.setup").write_text("ai-docs/receipts/compile\n", encoding="utf-8")
+    ok, info = _check_stage(workspace, "env_generate")
+    assert ok is False
+    assert "protected file was modified: digital/dv/sim.setup" in str(info)
+
+
+def test_protected_existing_uvc_deleted_is_rejected(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    _baseline(workspace)
+    (workspace / "digital" / "dv" / "uvc" / "uart_uvc" / "uart_package.sv").unlink()
+    ok, info = _check_stage(workspace, "compile")
+    assert ok is False
+    assert "protected file is missing" in str(info)
+
+
+def test_env_f_must_keep_existing_lines(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    _baseline(workspace)
+    (workspace / "digital" / "dv" / "etc" / "env.f").write_text("uart_uvc\n", encoding="utf-8")
+    ok, info = _check_stage(workspace, "env_generate")
+    assert ok is False
+    assert "lost existing entries" in str(info)
+
+
+def test_new_file_under_etc_is_rejected(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    _baseline(workspace)
+    (workspace / "digital" / "dv" / "etc" / "model.f").write_text("models/\n", encoding="utf-8")
+    ok, info = _check_stage(workspace, "env_generate")
+    assert ok is False
+    assert "unexpected entry under digital/dv/etc" in str(info)
+
+
+def test_empty_uvc_package_is_rejected(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    package = workspace / "digital" / "dv" / "uvc" / "uart_uvc" / "uart_package.sv"
+    package.write_text("package uart_package;\n  import uvm_package;\nendpackage\n", encoding="utf-8")
+    _refresh_fingerprints(workspace)
+    ok, info = _check_stage(workspace, "env_generate")
+    assert ok is False
+    assert "must import uvm_pkg::*" in str(info)
+    assert "uvm_macros.svh" in str(info)
+
+
+def test_env_generate_requires_a_clean_compile_receipt(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    shutil.rmtree(workspace / "ai-docs" / "receipts" / "compile")
+    ok, info = _check_stage(workspace, "env_generate")
+    assert ok is False
+    assert "missing receipt" in str(info)

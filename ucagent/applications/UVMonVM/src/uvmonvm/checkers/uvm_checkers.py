@@ -22,6 +22,7 @@ from ..wrapper.result import (
     uvm_verdict,
 )
 from .common import check_doc, find_ids, find_placeholders, read_text
+from .. import protection
 
 DEFAULT_OUTPUT = "ai-docs"
 DEFAULT_TARGET = 100.0
@@ -42,6 +43,8 @@ class _UvmChecker(Checker):
         return f"{self.output_dir}/{name}"
 
     def _verdict(self, issues: List[str], **extra: Any) -> tuple:
+        # Existing project assets recorded at preflight must stay untouched (adopt mode).
+        issues = [*issues, *protection.check(self._root())]
         payload: Dict[str, Any] = {"ok": not issues, "issues": issues}
         payload.update(extra)
         return (not issues), payload
@@ -110,6 +113,8 @@ class UvmPreflightChecker(_UvmChecker):
     def do_check(self, is_complete: bool = False, **kwargs) -> tuple:
         """Validate the project skeleton and the input inventory document."""
         root = self._root()
+        # Record the protected-asset baseline once, before any agent edit.
+        protection.ensure_manifest(root)
         issues: List[str] = []
         for rel in self.REQUIRED_FILES:
             if not (root / rel).is_file():
@@ -167,10 +172,10 @@ class UvmPlanChecker(_UvmChecker):
 
 
 class UvmTemplateChecker(_UvmChecker):
-    """env_generate: generated UVC (renamed from ``_template``), env.f entry and test files."""
+    """env_generate: UVC generated from ``_template`` (real UVM code), env.f entry, tests and a clean compile."""
 
     def do_check(self, is_complete: bool = False, **kwargs) -> tuple:
-        """Validate generated UVC files, env.f entry and test files."""
+        """Validate generated UVC files, env.f entry, test files and the compile receipt."""
         root = self._root()
         issues: List[str] = []
         uvc_root = root / "digital/dv/uvc"
@@ -197,10 +202,31 @@ class UvmTemplateChecker(_UvmChecker):
                 hits = find_placeholders(text)
                 if hits:
                     issues.append(f"{source.relative_to(root).as_posix()}: placeholder text {', '.join(sorted(set(hits)))}")
+            # Generated components must be real UVM code, not an empty skeleton.
+            for package in packages:
+                text = read_text(package) or ""
+                rel = package.relative_to(root).as_posix()
+                if not re.search(rf"\bpackage\s+{re.escape(package.stem)}\b", text):
+                    issues.append(f"{rel}: missing 'package {package.stem}' declaration")
+                if "uvm_pkg::*" not in text:
+                    issues.append(f"{rel}: must import uvm_pkg::*")
+                if "uvm_macros.svh" not in text:
+                    issues.append(f'{rel}: must include "uvm_macros.svh"')
+            if not any(re.search(r"\bextends\s+uvm_[a-z_]+", read_text(source) or "")
+                       for source in uvc.rglob("*.sv")):
+                issues.append(f"{uvc.relative_to(root).as_posix()}: no UVM class (class ... extends uvm_*) found")
         tests_dir = root / "digital/dv/tests"
         sv_files = sorted(tests_dir.rglob("*.sv")) if tests_dir.is_dir() else []
         if not sv_files:
             issues.append("no test *.sv under digital/dv/tests/")
+        elif not any(re.search(r"\bextends\s+uvm_test\b", read_text(source) or "") for source in sv_files):
+            issues.append("no UVM test class (class ... extends uvm_test) under digital/dv/tests/")
+        # The environment must actually compile before this stage may complete.
+        receipt = f"{self.output_dir}/receipts/compile/result.json"
+        review = self._review(receipt, issues)
+        data = review.get("data") or {}
+        if data and data.get("compile_ok") is not True:
+            issues.append(f"{receipt}: compile_ok must be true")
         return self._verdict(issues, generated_uvc=sorted(path.name for path in generated))
 
 

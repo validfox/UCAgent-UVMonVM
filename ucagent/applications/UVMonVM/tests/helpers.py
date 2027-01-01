@@ -29,6 +29,9 @@ DESIGN_TOP = mcuplus_tb_top
 UVC_PACKAGE = """// generated from dv/uvc/_template (fixture)
 package uart_package;
   import uvm_pkg::*;
+  `include "uvm_macros.svh"
+  class uart_agent extends uvm_agent;
+  endclass
 endpackage
 """
 

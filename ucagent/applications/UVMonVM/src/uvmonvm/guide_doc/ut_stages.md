@@ -18,6 +18,25 @@
 - 有 spec：放 `{OUT}/inputs/`（或用户指定路径），在 `{OUT}/inputs_inventory.md` 的“## 输入清单”里写清来源路径。
 - **没有 spec：允许从 RTL 推导，但要标 warning**——在 `inputs_inventory.md` 与 `spec_analysis.md` 里写明“规格来源：RTL 推导（无 spec，warning）”。
 
+## 只读既有资产（adopt 就地模式，2027-01-01 加固）
+
+改 `digital/` 就是改共享项目，所以**既有文件一律只读**：
+
+- 不可修改/覆盖/删除：`digital/project.cshrc`、`digital/dv/sim.setup`、`digital/dv/script/**`、`digital/dv/uvc/_template/**`、既有 UVC（如 `uvc/mcuplus_uart_uvc/**`、`uvc/mcuplus_swd_uvc/**`）、既有 tests（`tests/hello_world`、`uart_capture_test`、`uart_trial_test`、`swd_test`）、`digital/dv/env/**`、`digital/dv/tb/**`、`digital/dv/cortexm0/**`、`digital/dv/regr/ai.lst`。
+  - 工具层：已写入 `un_write_dirs`（对这些路径的 Edit/Replace/Delete 会被拒）。
+  - 门禁层：`preflight` 把基线 sha256 记到 `.ucagent/uvmonvm_protected.json`；之后任何阶段 Checker 都会比对，改了/删了就 FAIL（`protected file was modified/missing`）。
+- 只能**追加**行：`digital/dv/etc/env.f`、`digital/dv/etc/tb.f`（原有行丢失会 FAIL：`lost existing entries`）。
+- `digital/dv/etc/` 下不得新增文件（`model.f` 只有在项目本来就有 `digital/dv/models/` 时才有意义）。
+- **只允许新增**：`digital/dv/uvc/<new>_uvc/**`（按 `_template/rename.csh` 复制改名，xwing→新名字）、`digital/dv/tests/<new>/**`、`digital/dv/regr/ai_<时间戳>.lst`。
+
+## “可仿真的代码”判定（env_generate / compile 门禁）
+
+- 生成的 `<name>_package.sv` 必须是真实 UVM：`package <name>_package;` + `import uvm_pkg::*;` + `` `include "uvm_macros.svh" ``；至少一个 `class ... extends uvm_*`。
+- 新 test 必须是 `class ... extends uvm_test`。
+- 反例（会被 `UvmTemplateChecker` 判 FAIL）：空 package / `import uvm_package;`、非 UVM 的 `tb_top`（普通 module 调 `env.run()`）、把 `sim.setup` 改成站点路径、模板名 `xwing_*` 未替换。
+- **env_generate 阶段本身要求 compile 回执**：`UvmRun(mode='single', test='<可编译的 test，如 hello_world>', receipt_name='compile')` 且 `compile_ok=true`（回执指纹需与当前源码一致）——写不出能编译的环境就过不了本阶段。
+- 改动任何 `.sv`/`.f` 后要重跑 UvmRun（指纹 stale 检查）。
+
 ## 新用例的回归列表（case_write 之后，case_run 之前）
 
 - 本轮新写/修改的 test 必须登记到 `digital/dv/regr/` 下的**新列表文件** `ai_<时间戳>.lst`（文件名自起，如 `ai_20261231_1600.lst`；不要改已有的 `ai.lst` 等旧列表）。
@@ -32,7 +51,7 @@
 - 参数：`mode`（`single`｜`regression`）、`test`（single 必填）、`regr_list`/`group`（regression 必填，`group` 要与 `digital/dv/regr/<list>` 的分组一致）、`block`（模块级目录名，由用户指定；空=顶层）、`cov`（`-cov -cm`）、`wave`（`-w`）、`clean`（`-c`）、`seed`（`-s`）、`timeout_s`（默认 1200）、`receipt_name`（`compile`｜`smoke`｜`case_run`｜`coverage`｜`final_regression`；缺省 single→`smoke`，regression→`case_run`）、`save`（默认 true）。
 - 值不得以 `-` 开头。配置来自 Web `/remote/` 页保存的 `~/.ucagent/remote.json`；`linux_path` 缺省 `/home/<host 用户>/projects/<PRJ_NAME>`。
 - 回执写到 `{OUT}/receipts/<receipt_name>/`：`result.json`、`latest_sim.log`（有则）、`grievous.log`（有则）、`receipt.json`（含 `run_id`、`input_fingerprint`、`rtl_fingerprint`、`dv_fingerprint`）。**同名覆盖**（重跑前会清掉该目录旧回执文件，失败不会留旧回执）。
-- 示例：`UvmRun(mode='single', test='hello_world', receipt_name='smoke')`；`UvmRun(mode='regression', regr_list='ai.lst', group='A', cov=True, receipt_name='case_run')`。
+- 示例：`UvmRun(mode='single', test='hello_world', receipt_name='compile')`（编译/冒烟都用 single）；`UvmRun(mode='single', test='hello_world', receipt_name='smoke')`；`UvmRun(mode='regression', regr_list='ai.lst', group='A', cov=True, receipt_name='case_run')`（只有回归类才用 regression）。
 - 返回：`{ok, run_id, receipt, result_review{ok,issues,warnings,summary}, stdout_tail, ...}`；失败带 `error_code/error/next_action`。
 
 ### UvmResult（只读查看回执）
@@ -55,7 +74,7 @@
 | 1 | preflight | `{OUT}/inputs_inventory.md` | `UvmPreflightChecker`：`project.cshrc`/`sim.setup`/`grievous.py`/`uvc/_template/rename.csh` 存在；清单有 `## 输入清单` |
 | 2 | spec_analysis | `{OUT}/spec_analysis.md` | `UvmSpecChecker`：`## 功能点` 有 F-* 编号、`## 风险` |
 | 3 | verification_plan | `{OUT}/verification_plan.md` | `UvmPlanChecker`：TP-*、CG-*，每个 F-* 在计划中被引用 |
-| 4 | env_generate | `digital/dv/uvc/<name>_uvc/`、`etc/{env,tb,model}.f`、`tests/` | `UvmTemplateChecker`：模板派生、无 `xwing` 残留、env.f 引用、test 存在 |
+| 4 | env_generate | `digital/dv/uvc/<name>_uvc/`、`etc/env.f` 追加、`tests/`、`{OUT}/receipts/compile/` | `UvmTemplateChecker`：模板派生、无 `xwing` 残留、env.f 引用、真实 UVM 包（uvm_pkg/uvm_macros/extends uvm_*）、uvm_test、**compile 回执 compile_ok=true**、受保护文件未变 |
 | 5 | compile | `{OUT}/receipts/compile/` | `UvmCompileChecker`：回执合法 + 指纹一致 + `compile_ok=true` |
 | 6 | smoke | `{OUT}/receipts/smoke/` | `UvmSmokeChecker`：pass/compile_ok/sim_done/UVM_ERROR=FATAL=0/test_done + 指纹一致 |
 | 7 | case_plan | `{OUT}/test_plan.md` | `UvmCasePlanChecker`：`## 用例清单` 有 TC-* |

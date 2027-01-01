@@ -29,6 +29,20 @@ write_dirs:
 - digital/dv
 un_write_dirs:
 - '{GUIDE_DOC}'
+# Existing project assets are read-only (adopt mode): only add new UVC/tests/ai_*.lst and append to env.f/tb.f.
+- digital/dv/sim.setup
+- digital/dv/script
+- digital/dv/regr/ai.lst
+- digital/dv/uvc/_template
+- digital/dv/uvc/mcuplus_uart_uvc
+- digital/dv/uvc/mcuplus_swd_uvc
+- digital/dv/env
+- digital/dv/tb
+- digital/dv/cortexm0
+- digital/dv/tests/hello_world
+- digital/dv/tests/uart_capture_test
+- digital/dv/tests/uart_trial_test
+- digital/dv/tests/swd_test
 guide_doc:
   enable: true
   core_copy_policy:
@@ -62,7 +76,12 @@ mission:
       ④ 不改 RTL、不手改回执，回执由 UvmRun 归档到 {OUT}/receipts/<name>/（compile/smoke/case_run/coverage/final_regression，同名覆盖）；
       ⑤ 回执的 input_fingerprint 必须与当前源码一致（改过任何 RTL/dv 文件后要重跑 UvmRun，否则 Checker 判 stale）；
       ⑥ 新写的 test 必须登记到 digital/dv/regr/ 下的新列表文件 ai_<时间戳>.lst（文件名自起，如 ai_20261231_1600.lst）；每行 `test : default=N`（N 为该 case 的重复次数，由你决定且 >=1），group 统一用 default；回归/覆盖率/最终回归都用这个新列表；
-      ⑦ 每个阶段先 SetCurrentStageJournal 再 Complete。'
+      ⑦ 每个阶段先 SetCurrentStageJournal 再 Complete；
+      ⑧ 只读既有资产（就地 adopt 模式，改 dv 就是改共享项目）：digital/dv/sim.setup、digital/dv/script/**、digital/dv/uvc/_template/**、既有 UVC（digital/dv/uvc/mcuplus_uart_uvc/**、mcuplus_swd_uvc/**）、既有 tests（hello_world/uart_capture_test/uart_trial_test/swd_test）、digital/dv/env/**、digital/dv/tb/**、digital/dv/cortexm0/**、digital/dv/regr/ai.lst 一律不得修改/覆盖/删除（工具层已设为不可写；preflight 还会记录这些文件的 sha256 基线，改动会让后续阶段 Checker 失败）；
+      ⑨ digital/dv/etc/env.f、tb.f 只能“追加”新行，不得重写或删原有行；etc/ 下不要新建 model.f 之类文件（除非项目本来就有 digital/dv/models/）；新增 UVC 只在 digital/dv/uvc/<new>_uvc/ 下按 _template/rename.csh 的规则复制改名生成（不得从零手写骨架，不得改既有 UVC）；
+      ⑩ “可仿真的代码”= 能通过 UvmRun compile（compile_ok=true）：*_package.sv 必须 `package <name>_package;` + `import uvm_pkg::*;` + `` `include "uvm_macros.svh" ``，类必须 extends uvm_*，test 必须 class ... extends uvm_test；禁止空 package、非 UVM 的 tb_top、把 sim.setup 改成其他内容；
+      ⑪ 写完/改动任何 .sv 或 .f 之后立刻 UvmRun(mode="single", test="<可编译的 test，如 hello_world>", receipt_name="compile")，确认 compile_ok=true；编译失败按回执日志（latest_sim.log）修，不要继续堆文件、不要手改回执或既有文件；
+      ⑫ UvmRun 参数规则：compile/smoke 阶段用 mode="single" + test="<test>"；只有回归类（case_run/coverage/final_regression）才用 mode="regression" + regr_list="ai_<时间戳>.lst" + group="default"。'
     skill_system: ''
 stage:
 - name: preflight
@@ -71,6 +90,7 @@ stage:
   - 读取 guide_doc/ut_stages.md，检查工作区根目录下 digital/project.cshrc、digital/dv/sim.setup、digital/dv/script/grievous.py、digital/dv/uvc/_template/rename.csh 是否存在；看 digital/dv/etc/ 下 env.f / tb.f（model.f 可选）。
   - 在 {OUT}/inputs_inventory.md 写“## 输入清单”：项目结构事实（文件存在性）、文件列表语义（env.f=UVM 相关 package/interface；tb.f=testbench/非 UVM 文件；model.f（可选）+ dv/models/）、规格来源（有 spec 写路径，约定放 {OUT}/inputs/；没有 spec 就写“未提供，从 RTL 推导（warning）”）。
   - 目录结构有任何不确定（例如模块级 block、rtl.f）直接问用户，不要猜测、不要自建目录/文件。
+  - 既有项目资产是只读的（本阶段 Checker 会把它们的 sha256 基线写入 .ucagent/uvmonvm_protected.json）：digital/project.cshrc、digital/dv/sim.setup、script/**、uvc/_template/**、既有 uvc/*_uvc、既有 tests、env/、tb/、cortexm0/、regr/ai.lst 之后不得修改/删除；env.f、tb.f 只能追加行；etc/ 下不得新增文件（除非项目本来有 models/）。
   output_files:
   - '{OUT}/inputs_inventory.md'
   checker:
@@ -104,13 +124,15 @@ stage:
 - name: env_generate
   desc: 从 UVC 模板生成验证环境与测试
   task:
-  - 按 digital/dv/uvc/_template（含 rename.csh）生成 digital/dv/uvc/<name>_uvc/<name>_package.sv，替换所有模板名（不得残留 xwing）。
-  - 把 <name>_uvc 加入 digital/dv/etc/env.f；testbench 相关文件（tb_top 等非 UVM 文件）进 digital/dv/etc/tb.f；模型文件列表进 digital/dv/etc/model.f（可选，模型在 digital/dv/models/）；文件列表经 digital/dv/sim.setup 通知 gsim；在 digital/dv/tests/<test>/<test>.sv 放下至少一个测试。
-  - 模块级（block）由用户指定模块名；与 dv 平级的 rtl/ 放 RTL、etc/rtl.f 是 RTL 列表——若项目没有 rtl.f 不要自行创建，可用 sim.setup 整理。
+  - 只允许新增：digital/dv/uvc/<name>_uvc/（按 digital/dv/uvc/_template/rename.csh 的规则复制改名生成，替换所有模板名，不得残留 xwing）、digital/dv/tests/<test>/<test>.sv（class ... extends uvm_test）以及向 digital/dv/etc/env.f 追加新 UVC 的 +incdir+ / *_package.sv 行。既有文件（sim.setup、既有 *_uvc、既有 tests、env/、tb/、script/、regr/ai.lst 等）是只读的，不得修改/覆盖/删除。
+  - 生成的 package 必须是真实 UVM 代码：package <name>_package; 内 `import uvm_pkg::*;` 与 `` `include "uvm_macros.svh" ``，至少一个 class ... extends uvm_*；反例（会被判 FAIL）：空 package、import uvm_package、非 UVM 的 tb_top、把 sim.setup 改成别的路径。
+  - 环境写完后必须跑 UvmRun(mode='single', test='hello_world', receipt_name='compile')（如 hello_world 不可用则用项目里可编译的 test），确认回执 compile_ok=true——本阶段的完成门禁包含 compile 回执；编译失败按 latest_sim.log 修，不许手改回执或改既有文件。
+  - 模块级（block）由用户指定模块名；与 dv 平级的 rtl/ 放 RTL、etc/rtl.f 是 RTL 列表——若项目没有 rtl.f 不要自行创建。
   output_files:
   - digital/dv/uvc
   - digital/dv/etc/env.f
   - digital/dv/tests
+  - '{OUT}/receipts/compile/result.json'
   checker:
   - name: uvm_template
     clss: UvmTemplateChecker
