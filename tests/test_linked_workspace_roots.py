@@ -114,3 +114,28 @@ def test_stage_history_reads_a_declared_linked_output(tmp_path):
     payload = history.current_file("ai-docs/notes.md")
     assert str(payload.get("content", "")).strip() == "linked"
     assert "symlink" not in str(payload.get("error") or "")
+
+
+def test_file_protection_skips_adopt_linked_assets(tmp_path):
+    """un_write_dirs entries under a declared link must not be chmod'ed (shared project files)."""
+    import stat as stat_module
+
+    from ucagent.core.workspace.permissions import PermissionChanges, apply_file_protection
+    from ucagent.util.config import Config
+
+    project, workspace = _linked_workspace(tmp_path)
+    linked = project / "digital" / "dv" / "tests" / "hello.sv"
+    local = workspace / "guide_doc"
+    local.mkdir()
+    (local / "g.md").write_text("guide\n", encoding="utf-8")
+    before = stat_module.S_IMODE(linked.stat().st_mode)
+
+    cfg = Config({"un_write_dirs": ["guide_doc", "digital"], "write_dirs": ["digital/dv", "ai-docs"]})
+    permissions = PermissionChanges(workspace=str(workspace))
+    apply_file_protection(cfg, str(workspace), None, permissions)
+
+    assert stat_module.S_IMODE(linked.stat().st_mode) == before  # shared project file untouched
+    assert not stat_module.S_IMODE((local / "g.md").stat().st_mode) & stat_module.S_IWRITE
+    assert permissions.modes  # only workspace-local files were remembered
+    permissions.restore()
+    assert stat_module.S_IMODE((local / "g.md").stat().st_mode) & stat_module.S_IWRITE

@@ -6,7 +6,22 @@ import os
 import stat
 
 import ucagent.util.functions as fc
+from ucagent.util import file_policy
 from ucagent.util.file_policy import write_entry_has_wildcards
+
+
+def _declared_link_target(workspace, path):
+    """Resolved target of the declared workspace link containing ``path`` (None when not linked)."""
+    try:
+        relative = Path(os.path.relpath(os.path.abspath(str(path)), os.path.abspath(workspace))).as_posix()
+    except ValueError:
+        return None
+    if relative in {"", ".", ".."} or relative.startswith("../"):
+        return None
+    for entry, target in file_policy.workspace_links(workspace).items():
+        if relative == entry or relative.startswith(entry + "/"):
+            return target
+    return None
 
 @dataclass
 class PermissionChanges:
@@ -58,8 +73,15 @@ def apply_file_protection(cfg, workspace, no_write_targets, permissions):
                 raise ValueError(f"Specified no-write target {path} does not exist")
             cfg.un_write_dirs.append(fc.rm_workspace_prefix(workspace, str(path)))
     try:
+        chmod_patterns = []
         for pattern in cfg.get_value("un_write_dirs", []):
-            for name in fc.find_files_by_pattern(workspace, pattern):
+            matched = fc.find_files_by_pattern(workspace, pattern)
+            # Adopt-mode assets linked in place live in the shared project: the tool write policy
+            # already refuses edits, and chmod'ing the shared project files read-only is wrong.
+            if matched and all(_declared_link_target(workspace, Path(workspace) / name) is not None
+                               for name in matched):
+                continue
+            for name in matched:
                 path = Path(workspace) / name
                 permissions.remember([path])
                 if path.is_dir():
@@ -67,7 +89,8 @@ def apply_file_protection(cfg, workspace, no_write_targets, permissions):
                     # but do not recurse through links discovered beneath it.
                     for directory, dirs, files in os.walk(path, followlinks=False):
                         permissions.remember(Path(directory) / child for child in [*dirs, *files])
-        return fc.chmode_ro_by_pattern(workspace, cfg.get_value("un_write_dirs", []),
+            chmod_patterns.append(pattern)
+        return fc.chmode_ro_by_pattern(workspace, chmod_patterns,
                                       write_dirs=cfg.get_value("write_dirs", None))
     except BaseException:
         permissions.restore()
