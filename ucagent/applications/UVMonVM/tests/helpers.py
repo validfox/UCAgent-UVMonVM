@@ -164,6 +164,8 @@ def build_valid_workspace(root: Path) -> Path:
     (dv / "etc" / "env.f").write_text("+incdir+uvc/uart_uvc\nuvc/uart_uvc/uart_package.sv\n", encoding="utf-8")
     (dv / "tests" / "hello_world").mkdir(parents=True, exist_ok=True)
     (dv / "tests" / "hello_world" / "hello_world.sv").write_text(TEST_SV, encoding="utf-8")
+    (dv / "regr").mkdir(parents=True, exist_ok=True)
+    (dv / "regr" / "ai_20261231_1200.lst").write_text("hello_world : default=2\n", encoding="utf-8")
 
     out = root / "ai-docs"
     out.mkdir(exist_ok=True)

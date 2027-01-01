@@ -202,3 +202,35 @@ def test_uvm_result_tool_shows_receipt_metadata(tmp_path):
     listed = tool._run(action="list")
     smoke = [item for item in listed["receipts"] if item["receipt"].endswith("smoke/result.json")][0]
     assert smoke["stale"] is False and smoke["run_id"] == "20261231_120000_smoke"
+
+
+def test_missing_new_regression_list_is_rejected(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    (workspace / "digital" / "dv" / "regr" / "ai_20261231_1200.lst").unlink()
+    ok, info = _check_stage(workspace, "case_run")
+    assert ok is False
+    assert "ai_<time>.lst" in str(info)
+
+
+def test_new_regression_list_missing_planned_test_is_rejected(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    (workspace / "digital" / "dv" / "regr" / "ai_20261231_1200.lst").write_text("other_test : default=1\n", encoding="utf-8")
+    ok, info = _check_stage(workspace, "case_run")
+    assert ok is False
+    assert "planned tests missing" in str(info)
+
+
+def test_new_regression_list_wrong_group_is_rejected(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    (workspace / "digital" / "dv" / "regr" / "ai_20261231_1200.lst").write_text("hello_world : A=1\n", encoding="utf-8")
+    ok, info = _check_stage(workspace, "case_run")
+    assert ok is False
+    assert "without group 'default'" in str(info)
+
+
+def test_new_regression_list_zero_repeat_is_rejected(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    (workspace / "digital" / "dv" / "regr" / "ai_20261231_1200.lst").write_text("hello_world : default=0\n", encoding="utf-8")
+    ok, info = _check_stage(workspace, "case_run")
+    assert ok is False
+    assert "repeat < 1" in str(info)

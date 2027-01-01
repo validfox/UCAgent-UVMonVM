@@ -27,7 +27,7 @@ def test_plugin_descriptor_declares_uvm_ut_workflow_and_stage_checkers():
     assert [checker.__name__ for checker in plugin.checkers] == [
         "UvmPreflightChecker", "UvmSpecChecker", "UvmPlanChecker", "UvmTemplateChecker",
         "UvmCompileChecker", "UvmSmokeChecker", "UvmCasePlanChecker", "UvmCaseWriteChecker",
-        "UvmCaseRunChecker", "UvmCoverageChecker", "UvmFinalRegressionChecker", "UvmDeliveryChecker",
+        "UvmCaseRunChecker", "UvmRegrListChecker", "UvmCoverageChecker", "UvmFinalRegressionChecker", "UvmDeliveryChecker",
     ]
     assert plugin.tool_factories
 

@@ -407,3 +407,79 @@ class UvmDeliveryChecker(_UvmChecker):
             if total is not None and passed is not None and f"{passed}/{total}" not in text:
                 issues.append(f"{doc} does not restate the final pass ratio ({passed}/{total})")
         return self._verdict(issues, receipt=self.receipt)
+
+
+class UvmRegrListChecker(_UvmChecker):
+    """case_run: new tests are listed in a new ai_<time>.lst under dv/regr with group default."""
+
+    def __init__(
+        self, *, output_dir: str = DEFAULT_OUTPUT, regr_dir: str = "digital/dv/regr",
+        group: str = "default", list_pattern: str = r"^ai_[0-9][0-9_.-]*\.lst$", cfg=None,
+    ):
+        super().__init__(output_dir=output_dir, cfg=cfg)
+        self.regr_dir = regr_dir
+        self.group = group or "default"
+        self.list_pattern = re.compile(list_pattern)
+
+    @staticmethod
+    def _parse_list(text: str) -> Dict[str, Dict[str, int]]:
+        """Parse ``<test> : <group>=<repeat>[, <group>=<repeat>]`` lines (gsim regression list syntax)."""
+        entries: Dict[str, Dict[str, int]] = {}
+        for raw in text.splitlines():
+            line = raw.split("#", 1)[0].strip()
+            if not line or ":" not in line:
+                continue
+            name, _, groups = line.partition(":")
+            test = name.strip()
+            if not test:
+                continue
+            for part in groups.split(","):
+                part = part.strip()
+                if not part:
+                    continue
+                if "=" in part:
+                    group_name, _, repeat = part.partition("=")
+                    try:
+                        count = int(repeat)
+                    except ValueError:
+                        count = -1
+                    entries.setdefault(test, {})[group_name.strip()] = count
+                else:
+                    entries.setdefault(test, {})[part] = 1
+        return entries
+
+    def do_check(self, is_complete: bool = False, **kwargs) -> tuple:
+        """Validate the new ai_<time>.lst regression list covers every planned test with group default."""
+        root = self._root()
+        issues: List[str] = []
+        regr_root = root / self.regr_dir
+        lst_files = sorted(regr_root.glob("*.lst")) if regr_root.is_dir() else []
+        new_lists = [path for path in lst_files if self.list_pattern.match(path.name)]
+        if not new_lists:
+            issues.append(
+                f"no new regression list ai_<time>.lst under {self.regr_dir} "
+                f"(write the new cases into a new file such as ai_20261231_1600.lst)"
+            )
+        plan_text = read_text(root / self._doc("test_plan.md")) or ""
+        planned = sorted(set(re.findall(r"-\s*TC-\d+\s+([A-Za-z_][A-Za-z0-9_]*)", plan_text)))
+        if not planned:
+            issues.append(f"{self._doc('test_plan.md')}: no '- TC-n <test_name>' lines found")
+        listed: Dict[str, Dict[str, int]] = {}
+        for path in new_lists:
+            for test, groups in self._parse_list(read_text(path) or "").items():
+                listed.setdefault(test, {}).update(groups)
+        missing = [test for test in planned if test not in listed]
+        if missing and new_lists:
+            issues.append("planned tests missing from the new regression list(s): " + ", ".join(missing))
+        bad_group = [test for test in planned if test in listed and self.group not in listed[test]]
+        if bad_group:
+            issues.append(f"tests without group {self.group!r} in the new regression list: " + ", ".join(bad_group))
+        bad_repeat = [test for test in planned if self.group in listed.get(test, {}) and listed[test][self.group] < 1]
+        if bad_repeat:
+            issues.append(f"tests with repeat < 1 for group {self.group!r}: " + ", ".join(bad_repeat))
+        tests_root = root / "digital/dv/tests"
+        test_files = {path.stem for path in tests_root.rglob("*.sv")} if tests_root.is_dir() else set()
+        no_file = [test for test in sorted(listed) if tests_root.is_dir() and test not in test_files]
+        if no_file:
+            issues.append("tests listed in the new regression list have no .sv under digital/dv/tests: " + ", ".join(no_file))
+        return self._verdict(issues, new_lists=sorted(path.name for path in new_lists), planned=planned, listed=sorted(listed))

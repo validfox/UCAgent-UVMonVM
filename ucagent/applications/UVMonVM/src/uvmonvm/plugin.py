@@ -14,10 +14,12 @@ from .checkers import (
     UvmFinalRegressionChecker,
     UvmPlanChecker,
     UvmPreflightChecker,
+    UvmRegrListChecker,
     UvmSmokeChecker,
     UvmSpecChecker,
     UvmTemplateChecker,
 )
+from .preparation import UvmPreparationOptions, prepare_uvmonvm_workspace
 from .tools import create_tools
 
 
@@ -44,6 +46,7 @@ def get_plugin() -> Plugin:
             UvmCasePlanChecker,
             UvmCaseWriteChecker,
             UvmCaseRunChecker,
+            UvmRegrListChecker,
             UvmCoverageChecker,
             UvmFinalRegressionChecker,
             UvmDeliveryChecker,
@@ -57,6 +60,8 @@ def get_plugin() -> Plugin:
                     "gsim (dv/script/grievous.py) wrapper: 12 stages from preflight to delivery."
                 ),
                 guide_doc_paths=(root / "guide_doc",),
+                prepare_workspace=prepare_uvmonvm_workspace,
+                preparation_schema=UvmPreparationOptions,
             ),
         ),
         requires_ucagent=">=2.0.0,<4.0.0",

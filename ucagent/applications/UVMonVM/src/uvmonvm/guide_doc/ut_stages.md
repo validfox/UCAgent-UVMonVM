@@ -1,6 +1,7 @@
 # uvmonvm:uvm-ut 阶段指南（P3）
 
 工作区根目录 = 项目根（adopt 模式）：`digital/project.cshrc`、`digital/dv/...`。交付文档写 `{OUT}`（默认 `ai-docs/`）。
+任务工作区通过 `prepare_workspace` 钩子以 **junction/symlink** 链接共享项目的 `digital/` 与 `ai-docs/`（不复制）；改 `digital/` 即改共享项目本身。
 
 ## 目录与文件列表（项目约定，作者 2026-12-31 澄清）
 
@@ -16,6 +17,13 @@
 
 - 有 spec：放 `{OUT}/inputs/`（或用户指定路径），在 `{OUT}/inputs_inventory.md` 的“## 输入清单”里写清来源路径。
 - **没有 spec：允许从 RTL 推导，但要标 warning**——在 `inputs_inventory.md` 与 `spec_analysis.md` 里写明“规格来源：RTL 推导（无 spec，warning）”。
+
+## 新用例的回归列表（case_write 之后，case_run 之前）
+
+- 本轮新写/修改的 test 必须登记到 `digital/dv/regr/` 下的**新列表文件** `ai_<时间戳>.lst`（文件名自起，如 `ai_20261231_1600.lst`；不要改已有的 `ai.lst` 等旧列表）。
+- 每行格式：`<test> : default=N`（N 为该 case 的重复次数，由你决定且 >= 1；group 统一用 `default`）。
+- 之后 `UvmRun(mode='regression', regr_list='ai_<时间戳>.lst', group='default', cov=True, receipt_name=...)` 用这个新列表跑回归/覆盖/最终回归。
+- 门禁 `UvmRegrListChecker`（挂在 `case_run`）：`{OUT}/test_plan.md` 里 `- TC-n <test>` 的每个 test 都必须在新的 `ai_<时间戳>.lst` 里出现、带 `default` 组、repeat >= 1，且 `digital/dv/tests/**/<test>.sv` 存在。
 
 ## 工具
 
@@ -51,8 +59,8 @@
 | 5 | compile | `{OUT}/receipts/compile/` | `UvmCompileChecker`：回执合法 + 指纹一致 + `compile_ok=true` |
 | 6 | smoke | `{OUT}/receipts/smoke/` | `UvmSmokeChecker`：pass/compile_ok/sim_done/UVM_ERROR=FATAL=0/test_done + 指纹一致 |
 | 7 | case_plan | `{OUT}/test_plan.md` | `UvmCasePlanChecker`：`## 用例清单` 有 TC-* |
-| 8 | case_write | `digital/dv/tests/<t>/<t>.sv` | `UvmCaseWriteChecker`：非空、有 class、无占位 |
-| 9 | case_run | `{OUT}/receipts/case_run/` | `UvmCaseRunChecker`：回归回执合法、pass、指纹一致 |
+| 8 | case_write | `digital/dv/tests/<t>/<t>.sv` + `digital/dv/regr/ai_<时间戳>.lst` | `UvmCaseWriteChecker`：非空、有 class、无占位 |
+| 9 | case_run | `{OUT}/receipts/case_run/` | `UvmCaseRunChecker`：回归回执合法、pass、指纹一致；`UvmRegrListChecker`：新列表 `ai_<时间戳>.lst` 覆盖 test_plan 全部 test（group=default、repeat≥1） |
 | 10 | coverage_closure | `{OUT}/coverage_review.md` + `{OUT}/receipts/coverage/` | `UvmCoverageChecker`：overall_percent(SCORE)≥100、指纹一致，文档重述该数值 |
 | 11 | final_regression | `{OUT}/receipts/final_regression/` | `UvmFinalRegressionChecker`：pass、覆盖达标、指纹一致 |
 | 12 | delivery | `{OUT}/delivery_report.md` | `UvmDeliveryChecker`：`## 结论`、数字与最终回执一致、指纹一致 |
@@ -61,6 +69,7 @@
 
 - **waiver / exclude 机制 = TODO**：覆盖率未达 100 时如何豁免（VCS vdCov/urg 风格 exclude 文件，或文档级 waiver + human check）后续阶段再定；目前硬门槛未达标就如实记录为未达标。
 - `tests[]` 可能按完成顺序排列（gsim 现状），仅 warning。
+- 新用例列表命名：`ai_<时间戳>.lst`（如 `ai_20261231_1600.lst`），group 用 `default`，repeat 次数由 agent 决定。
 - `UvmRun` 远端依赖 Web `/remote/` 页的配置（`~/.ucagent/remote.json`）。
 
 > AI生成

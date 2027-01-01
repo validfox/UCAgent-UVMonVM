@@ -61,7 +61,8 @@ mission:
       ③ 覆盖率达标 = coverage.overall_percent(SCORE) >= 100（硬门槛；未达标如实记录，不伪造、不擅自 waive）；
       ④ 不改 RTL、不手改回执，回执由 UvmRun 归档到 {OUT}/receipts/<name>/（compile/smoke/case_run/coverage/final_regression，同名覆盖）；
       ⑤ 回执的 input_fingerprint 必须与当前源码一致（改过任何 RTL/dv 文件后要重跑 UvmRun，否则 Checker 判 stale）；
-      ⑥ 每个阶段先 SetCurrentStageJournal 再 Complete。'
+      ⑥ 新写的 test 必须登记到 digital/dv/regr/ 下的新列表文件 ai_<时间戳>.lst（文件名自起，如 ai_20261231_1600.lst）；每行 `test : default=N`（N 为该 case 的重复次数，由你决定且 >=1），group 统一用 default；回归/覆盖率/最终回归都用这个新列表；
+      ⑦ 每个阶段先 SetCurrentStageJournal 再 Complete。'
     skill_system: ''
 stage:
 - name: preflight
@@ -158,8 +159,10 @@ stage:
   desc: 编写测试
   task:
   - 在 digital/dv/tests/<test>/<test>.sv 实现用例（UVM class），不得留占位；每个用例目录的文件名与目录同名。
+  - 把本轮新增/修改的测试写入新的回归列表 digital/dv/regr/ai_<时间戳>.lst（文件名自起，如 ai_20261231_1600.lst；每行 `test : default=N`，N 为该 case 的重复次数，由你决定且 >=1；group 统一用 default；不要改已有的 ai.lst 等旧列表）。
   output_files:
   - digital/dv/tests
+  - digital/dv/regr
   checker:
   - name: uvm_case_write
     clss: UvmCaseWriteChecker
@@ -168,7 +171,7 @@ stage:
 - name: case_run
   desc: 用例回归（gsim -r -g -cov -cm）
   task:
-  - 用 UvmRun(mode='regression', regr_list='<list>', group='<group>', cov=True, receipt_name='case_run') 跑用例回归；group 必须与 digital/dv/regr/<list> 的分组一致。
+  - 用 UvmRun(mode='regression', regr_list='ai_<时间戳>.lst', group='default', cov=True, receipt_name='case_run') 跑用例回归（列表即 case_write 新写的 ai_<时间戳>.lst，group=default）。
   - 用 UvmResult 确认 status=pass、summary 与 tests 一致；有 warn/error 时读 result.json 的 tests[] 与日志定位，修复后重跑 UvmRun。
   output_files:
   - '{OUT}/receipts/case_run/result.json'
@@ -178,10 +181,16 @@ stage:
     args:
       output_dir: '{OUT}'
       receipt: '{OUT}/receipts/case_run/result.json'
+  - name: uvm_regr_list
+    clss: UvmRegrListChecker
+    args:
+      output_dir: '{OUT}'
+      regr_dir: digital/dv/regr
+      group: default
 - name: coverage_closure
   desc: 覆盖率闭环（overall_percent=100，硬门槛）
   task:
-  - 用 UvmRun(mode='regression', regr_list='<list>', group='<group>', cov=True, receipt_name='coverage') 跑覆盖回归；读 {OUT}/receipts/coverage/result.json 的 coverage.overall_percent 与 metrics。
+  - 用 UvmRun(mode='regression', regr_list='ai_<时间戳>.lst', group='default', cov=True, receipt_name='coverage') 跑覆盖回归；读 {OUT}/receipts/coverage/result.json 的 coverage.overall_percent 与 metrics。
   - 未达 overall_percent(SCORE)>=100 时分析缺口并补用例/换种子后重跑 UvmRun；仍无法达标就如实说明（不要伪造数字，不要自行 waive）。
   - 在 {OUT}/coverage_review.md 的“## 缺口”写明缺口分析，并原样重述回执的 overall_percent 数值（保留两位小数）。
   output_files:
@@ -197,7 +206,7 @@ stage:
 - name: final_regression
   desc: 最终全量回归
   task:
-  - 用 UvmRun(mode='regression', regr_list='<list>', group='<group>', cov=True, receipt_name='final_regression') 跑全量回归，回执在 {OUT}/receipts/final_regression/。
+  - 用 UvmRun(mode='regression', regr_list='ai_<时间戳>.lst', group='default', cov=True, receipt_name='final_regression') 跑全量回归，回执在 {OUT}/receipts/final_regression/。
   - 用 UvmResult 确认 status=pass、tests 非空、coverage 达标（overall_percent>=100）；回执指纹须与当前源码一致（改了任何文件要重跑 UvmRun）。
   output_files:
   - '{OUT}/receipts/final_regression/result.json'
