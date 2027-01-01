@@ -68,6 +68,8 @@ if defined GIT_EXE (
 
 set "PYTHONUTF8=1"
 set "PYTHONIOENCODING=utf-8"
+rem Keep stdout/stderr logs immediate: the Master console output is redirected to a log file below.
+set "PYTHONUNBUFFERED=1"
 
 echo ============================================================
 echo  UCAgent Master is starting
@@ -81,7 +83,22 @@ if /i "%~1"=="--no-open" goto skip_open
 start "" /b powershell -NoProfile -WindowStyle Hidden -Command "Start-Sleep -Seconds 12; Start-Process 'http://%HOST%:%PORT%/remote/'"
 :skip_open
 
-"%PY%" -m ucagent --as-master-persist --as-master %HOST%:%PORT%
+rem ---- durable logs (analysis of unexpected Master exits, e.g. "NetworkError ... fetch resource") ----
+rem master-console.log : raw stdout+stderr of this python process (tracebacks, prints, uvicorn logs, exit code)
+rem ucagent-log.log   : ucagent logger file written by --log (structured INFO/WARN/ERROR messages)
+rem ucagent-msg.log   : ucagent message log written by --log
+set "LOG_DIR=%~dp0workspace\log\master"
+if not exist "%LOG_DIR%" mkdir "%LOG_DIR%"
+set "MASTER_CONSOLE_LOG=%LOG_DIR%\master-console.log"
+>>"%MASTER_CONSOLE_LOG%" echo.
+>>"%MASTER_CONSOLE_LOG%" echo [%DATE% %TIME%] starting UCAgent Master %HOST%:%PORT% (python: %PY%)
+>>"%MASTER_CONSOLE_LOG%" echo [%DATE% %TIME%] args: -m ucagent --as-master-persist --as-master %HOST%:%PORT% --log
+"%PY%" -m ucagent --as-master-persist --as-master %HOST%:%PORT% --log >>"%MASTER_CONSOLE_LOG%" 2>&1
+set "MASTER_EXIT=%ERRORLEVEL%"
+>>"%MASTER_CONSOLE_LOG%" echo [%DATE% %TIME%] UCAgent Master exited (code %MASTER_EXIT%).
 echo.
-echo UCAgent Master exited (code %ERRORLEVEL%).
+echo UCAgent Master exited (code %MASTER_EXIT%).
+echo Logs: %MASTER_CONSOLE_LOG%
+echo       %LOG_DIR%\ucagent-log.log
+echo       %LOG_DIR%\ucagent-msg.log
 pause
