@@ -339,3 +339,40 @@ def test_env_generate_requires_a_clean_compile_receipt(tmp_path):
     ok, info = _check_stage(workspace, "env_generate")
     assert ok is False
     assert "missing receipt" in str(info)
+
+
+def test_source_file_written_under_receipts_is_rejected(tmp_path):
+    """Agent must not dump .sv/.f drafts into {OUT}/receipts (e.g. ai-docs/receipts/compile)."""
+    workspace = build_valid_workspace(tmp_path / "ws")
+    junk = workspace / "ai-docs" / "receipts" / "compile" / "mcuplus_uart_uvc_package.sv"
+    junk.write_text("package mcuplus_uart_uvc_package;\nendpackage\n", encoding="utf-8")
+    ok, info = _check_stage(workspace, "env_generate")
+    assert ok is False
+    assert "unexpected source file under ai-docs/receipts" in str(info)
+    assert "mcuplus_uart_uvc_package.sv" in str(info)
+    ok, info = _check_stage(workspace, "compile")
+    assert ok is False
+    assert "unexpected source file under ai-docs/receipts" in str(info)
+
+
+def test_test_extending_project_base_test_is_accepted(tmp_path):
+    """env_generate may reuse an existing project base test (extends uvm_test transitively)."""
+    workspace = build_valid_workspace(tmp_path / "ws")
+    (workspace / "digital" / "dv" / "env").mkdir(parents=True, exist_ok=True)
+    (workspace / "digital" / "dv" / "env" / "proj_base_test.sv").write_text(
+        "class proj_base_test extends uvm_test;\nendclass\n", encoding="utf-8")
+    (workspace / "digital" / "dv" / "tests" / "hello_world" / "hello_world.sv").write_text(
+        "class hello_world extends proj_base_test;\nendclass\n", encoding="utf-8")
+    _refresh_fingerprints(workspace)
+    ok, info = _check_stage(workspace, "env_generate")
+    assert ok is True, info
+
+
+def test_test_with_unknown_base_class_is_rejected(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    (workspace / "digital" / "dv" / "tests" / "hello_world" / "hello_world.sv").write_text(
+        "class hello_world extends unknown_env_base;\nendclass\n", encoding="utf-8")
+    _refresh_fingerprints(workspace)
+    ok, info = _check_stage(workspace, "env_generate")
+    assert ok is False
+    assert "no UVM test class" in str(info)

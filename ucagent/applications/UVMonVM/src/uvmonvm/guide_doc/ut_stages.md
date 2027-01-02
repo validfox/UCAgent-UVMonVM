@@ -48,10 +48,31 @@
 - 只要 gsim 曾经跑通过一次单测或回归，就认为 **design 目录下的文件大概率已经加入了仿真过程**：不要再往 `sim.setup` 加 design 文件，也不要把编译失败归因于“缺设计文件”，而应按回执日志找真实原因。
 - 只有从未通过过、且日志明确显示缺少 design 文件时，才建议用户用上面的 `DESIGN_FILES` 写法加入。
 
+## env_generate 步骤（2027-01-02，面向 8B 小模型的逐步操作）
+
+原则：**能用项目既有环境就绝不新建 UVC**（改 `dv/` 就是改共享项目，新建的 UVC 大概率没人用、也编译不进既有 `dv/env`）。
+
+1. **先盘点（不要先写文件）**：`PathList` 看 `digital/dv/env/`、`digital/dv/uvc/`、`digital/dv/tests/`，`ReadTextFile` 读 `digital/dv/etc/env.f` 和 `dv/env/*_base_test.sv`、`dv/tests/<既有 test>/<test>.sv`。
+2. **判定路线**：
+   - **路线 A（复用既有环境，mcuplus 属于此类）**：`dv/env/` 已有 `*_package.sv` + `*_environment.sv` + `*_base_test.sv`（其中 `class <base_test> extends uvm_test`），或已有 `uvc/*_uvc`、既有 tests。→ **不要新建 UVC**、不要改 `dv/env/**`、不要改 `dv/etc/env.f`；只需**新建 1 个 test**。
+   - **路线 B（仅当项目完全没有可复用 env/UVC）**：从 `digital/dv/uvc/_template/` 逐个复制改名生成 `dv/uvc/<new>_uvc/`：
+     - 用 `ReadTextFile` 依次读 9 个模板文件 `xwing_interface.sv`、`xwing_sequence_item.sv`、`xwing_configuration.sv`、`xwing_driver.sv`、`xwing_sequencer.sv`、`xwing_monitor.sv`、`xwing_agent.sv`、`xwing_sequence_library.sv`、`xwing_package.sv`；
+     - 用 `EditTextFile` 分别写到 `digital/dv/uvc/<new>_uvc/<new>_<part>.sv`（如 `xwing_driver.sv` → `<new>_driver.sv`），**把内容里所有 `xwing` 替换成 `<new>`**；
+     - 在 `digital/dv/etc/env.f` **末尾追加**两行（只追加，不改原有行）：`+incdir+$DV_ROOT/uvc/<new>_uvc`、`$DV_ROOT/uvc/<new>_uvc/<new>_package.sv`。
+     - 没有 shell 工具跑 `rename.csh`，就按上面“读一个 → 写一个”的方式逐个来；不要编辑 `_template/rename.csh` 本身。
+3. **起新名字（避开已有目录）**：新 test 名/新 UVC 名不得与 `dv/tests/`、`dv/uvc/` 下已有目录重名（mcuplus 已有 `tests/{hello_world,uart_capture_test,uart_trial_test,swd_test}`、`uvc/{mcuplus_uart_uvc,mcuplus_swd_uvc}`）。先用 `PathList` 确认目标不存在；建议新 test 命名 `<feature>_top_test`（如 `uart_smoke_top_test`）。
+4. **写新 test（只写在新目录）**：`CreateDirectory digital/dv/tests/<new_test>` → `EditTextFile digital/dv/tests/<new_test>/<new_test>.sv`：
+   - 路线 A：`class <new_test> extends <base_test>;`（如 `mcuplus_base_test`），带 `uvm_component_utils(<new_test>)`、`function new(string name="<new_test>", uvm_component parent=null); super.new(name, parent); endfunction`、至少一个 phase 方法（`main_phase`/`run_phase`，抄 `hello_world.sv` 的骨架最稳）；
+   - 路线 B：`class <new_test> extends uvm_test;`；
+   - 不留 `TODO/待补充` 之类占位；不要从 `ai-docs/` 抄 `.sv`。
+5. **写入被拒时不要重试同一路径**：`EditTextFile`/`CreateDirectory` 返回 `not allowed to write ... no-write entry` 说明目标是受保护既有资产 → 立刻改到**尚不存在的新目录**（`dv/tests/<new>/` 或 `dv/uvc/<new>_uvc/`）；不要原路径重试、不要把内容挪到 `ai-docs/`；需要改只读文件就停下告诉用户。
+6. **ai-docs 只放文档与回执**：`{OUT}` 下只能写 `.md`；`{OUT}/receipts/**` 只由 `UvmRun` 生成 json/log，**禁止在 `ai-docs` 下写任何 `.sv/.v/.svh/.f`**（门禁会报 `unexpected source file under ai-docs/receipts`）。
+7. **编译校验**：`UvmRun(mode='single', test='hello_world', receipt_name='compile')`（`hello_world` 等项目自带且可编译的 test），**不要传 `block`**（顶层项目 block 为空；UVC 名/环境名/test 名都不是 block），确认 `compile_ok=true` 且 `{OUT}/receipts/compile/result.json` 存在；失败看 `latest_sim.log`，不改既有文件、不新建 `dv/etc/rtl.f`（规则 ⑬⑭）。
+
 ## “可仿真的代码”判定（env_generate / compile 门禁）
 
 - 生成的 `<name>_package.sv` 必须是真实 UVM：`package <name>_package;` + `import uvm_pkg::*;` + `` `include "uvm_macros.svh" ``；至少一个 `class ... extends uvm_*`。
-- 新 test 必须是 `class ... extends uvm_test`。
+- 新 test 必须是 `class ... extends uvm_test`，或 `extends` 项目既有 base test（该 base test 自身（可传递）`extends uvm_test`，例如 mcuplus 的 `mcuplus_base_test`）。
 - 反例（会被 `UvmTemplateChecker` 判 FAIL）：空 package / `import uvm_package;`、非 UVM 的 `tb_top`（普通 module 调 `env.run()`）、把 `sim.setup` 改成站点路径、模板名 `xwing_*` 未替换。
 - **env_generate 阶段本身要求 compile 回执**：`UvmRun(mode='single', test='<可编译的 test，如 hello_world>', receipt_name='compile')` 且 `compile_ok=true`（回执指纹需与当前源码一致）——写不出能编译的环境就过不了本阶段。
 - 改动任何 `.sv`/`.f` 后要重跑 UvmRun（指纹 stale 检查）。
@@ -67,7 +88,7 @@
 
 ### UvmRun（在远端 VM 上跑 gsim，自动归档回执）
 
-- 参数：`mode`（`single`｜`regression`）、`test`（single 必填）、`regr_list`/`group`（regression 必填，`group` 要与 `digital/dv/regr/<list>` 的分组一致）、`block`（模块级目录名，由用户指定；空=顶层）、`cov`（`-cov -cm`）、`wave`（`-w`）、`clean`（`-c`）、`seed`（`-s`）、`timeout_s`（默认 1200）、`receipt_name`（`compile`｜`smoke`｜`case_run`｜`coverage`｜`final_regression`；缺省 single→`smoke`，regression→`case_run`）、`save`（默认 true）。
+- 参数：`mode`（`single`｜`regression`）、`test`（single 必填，且必须是 `digital/dv/tests/<test>/<test>.sv` 下已存在的 test 名）、`regr_list`/`group`（regression 必填，`group` 要与 `digital/dv/regr/<list>` 的分组一致）、`block`（模块级目录名，由用户指定；**顶层项目不传 block**，空=顶层；不要把 UVC/环境/test 名当 block 填，否则 gsim 会因 `-b <不存在的 block>` 立刻失败）、`cov`（`-cov -cm`）、`wave`（`-w`）、`clean`（`-c`）、`seed`（`-s`）、`timeout_s`（默认 1200）、`receipt_name`（`compile`｜`smoke`｜`case_run`｜`coverage`｜`final_regression`；缺省 single→`smoke`，regression→`case_run`）、`save`（默认 true）。
 - 值不得以 `-` 开头。配置来自 Web `/remote/` 页保存的 `~/.ucagent/remote.json`；`linux_path` 缺省 `/home/<host 用户>/projects/<PRJ_NAME>`。
 - 回执写到 `{OUT}/receipts/<receipt_name>/`：`result.json`、`latest_sim.log`（有则）、`grievous.log`（有则）、`receipt.json`（含 `run_id`、`input_fingerprint`、`rtl_fingerprint`、`dv_fingerprint`）。**同名覆盖**（重跑前会清掉该目录旧回执文件，失败不会留旧回执）。
 - 示例：`UvmRun(mode='single', test='hello_world', receipt_name='compile')`（编译/冒烟都用 single）；`UvmRun(mode='single', test='hello_world', receipt_name='smoke')`；`UvmRun(mode='regression', regr_list='ai.lst', group='A', cov=True, receipt_name='case_run')`（只有回归类才用 regression）。
@@ -93,7 +114,7 @@
 | 1 | preflight | `{OUT}/inputs_inventory.md` | `UvmPreflightChecker`：`project.cshrc`/`sim.setup`/`grievous.py`/`uvc/_template/rename.csh` 存在；清单有 `## 输入清单` |
 | 2 | spec_analysis | `{OUT}/spec_analysis.md` | `UvmSpecChecker`：`## 功能点` 有 F-* 编号、`## 风险` |
 | 3 | verification_plan | `{OUT}/verification_plan.md` | `UvmPlanChecker`：TP-*、CG-*，每个 F-* 在计划中被引用 |
-| 4 | env_generate | `digital/dv/uvc/<name>_uvc/`、`etc/env.f` 追加、`tests/`、`{OUT}/receipts/compile/` | `UvmTemplateChecker`：模板派生、无 `xwing` 残留、env.f 引用、真实 UVM 包（uvm_pkg/uvm_macros/extends uvm_*）、uvm_test、**compile 回执 compile_ok=true**、受保护文件未变 |
+| 4 | env_generate | `digital/dv/tests/<new_test>/`（复用既有环境时只加新 test）；或 `digital/dv/uvc/<new>_uvc/` + `etc/env.f` 追加；`{OUT}/receipts/compile/` | `UvmTemplateChecker`：UVC 目录（复用既有或按模板派生）、无 `xwing` 残留、env.f 引用、真实 UVM 包（uvm_pkg/uvm_macros/extends uvm_*）、test（`extends uvm_test` 或既有的 `extends <base_test>`）、**compile 回执 compile_ok=true**、受保护文件未变、`{OUT}/receipts/**` 下无 `.sv/.f` |
 | 5 | compile | `{OUT}/receipts/compile/` | `UvmCompileChecker`：回执合法 + 指纹一致 + `compile_ok=true` |
 | 6 | smoke | `{OUT}/receipts/smoke/` | `UvmSmokeChecker`：pass/compile_ok/sim_done/UVM_ERROR=FATAL=0/test_done + 指纹一致 |
 | 7 | case_plan | `{OUT}/test_plan.md` | `UvmCasePlanChecker`：`## 用例清单` 有 TC-* |

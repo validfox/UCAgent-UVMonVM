@@ -26,6 +26,29 @@ from .. import protection
 
 DEFAULT_OUTPUT = "ai-docs"
 DEFAULT_TARGET = 100.0
+_CLASS_EXTENDS = re.compile(r"\bclass\s+([A-Za-z_]\w*)\s+extends\s+([A-Za-z_]\w*)")
+# Source-like files that must never be dropped into {OUT}/receipts (written by UvmRun only).
+_RECEIPT_JUNK_SUFFIXES = (".sv", ".svh", ".v", ".vh", ".f")
+
+
+def _uvm_test_class_names(root: Path) -> set:
+    """User-defined class names whose inheritance chain reaches ``uvm_test`` (dv/**/*.sv)."""
+    parents: Dict[str, set] = {}
+    dv = root / "digital" / "dv"
+    if dv.is_dir():
+        for source in sorted(dv.rglob("*.sv")):
+            text = read_text(source) or ""
+            for match in _CLASS_EXTENDS.finditer(text):
+                parents.setdefault(match.group(1), set()).add(match.group(2))
+    known = {"uvm_test"}
+    changed = True
+    while changed:
+        changed = False
+        for cls, bases in parents.items():
+            if cls not in known and bases & known:
+                known.add(cls)
+                changed = True
+    return known - {"uvm_test"}
 
 
 class _UvmChecker(Checker):
@@ -42,9 +65,24 @@ class _UvmChecker(Checker):
     def _doc(self, name: str) -> str:
         return f"{self.output_dir}/{name}"
 
+    def _receipt_junk(self) -> List[str]:
+        """Flag agent-written source files under {OUT}/receipts (only UvmRun outputs belong there)."""
+        receipts = self._root() / self.output_dir / "receipts"
+        if not receipts.is_dir():
+            return []
+        issues: List[str] = []
+        for path in sorted(receipts.rglob("*")):
+            if path.is_file() and path.suffix.lower() in _RECEIPT_JUNK_SUFFIXES:
+                rel = path.relative_to(self._root()).as_posix()
+                issues.append(
+                    f"unexpected source file under {self.output_dir}/receipts: {rel} "
+                    f"(receipts are written by UvmRun only; write .sv/.f only under digital/dv)"
+                )
+        return issues
+
     def _verdict(self, issues: List[str], **extra: Any) -> tuple:
         # Existing project assets recorded at preflight must stay untouched (adopt mode).
-        issues = [*issues, *protection.check(self._root())]
+        issues = [*issues, *protection.check(self._root()), *self._receipt_junk()]
         payload: Dict[str, Any] = {"ok": not issues, "issues": issues}
         payload.update(extra)
         return (not issues), payload
@@ -219,8 +257,23 @@ class UvmTemplateChecker(_UvmChecker):
         sv_files = sorted(tests_dir.rglob("*.sv")) if tests_dir.is_dir() else []
         if not sv_files:
             issues.append("no test *.sv under digital/dv/tests/")
-        elif not any(re.search(r"\bextends\s+uvm_test\b", read_text(source) or "") for source in sv_files):
-            issues.append("no UVM test class (class ... extends uvm_test) under digital/dv/tests/")
+        else:
+            # Accept a test that extends uvm_test directly or a project base test (e.g. mcuplus_base_test).
+            known_tests = _uvm_test_class_names(root) | {"uvm_test"}
+            has_uvm_test = False
+            for source in sv_files:
+                text = read_text(source) or ""
+                for match in _CLASS_EXTENDS.finditer(text):
+                    if match.group(2) in known_tests:
+                        has_uvm_test = True
+                        break
+                if has_uvm_test:
+                    break
+            if not has_uvm_test:
+                issues.append(
+                    "no UVM test class (class ... extends uvm_test or a base test that extends uvm_test) "
+                    "under digital/dv/tests/"
+                )
         # The environment must actually compile before this stage may complete.
         receipt = f"{self.output_dir}/receipts/compile/result.json"
         review = self._review(receipt, issues)
