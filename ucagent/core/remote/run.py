@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import tempfile
 import time
 from datetime import datetime, timezone
@@ -416,12 +417,26 @@ def normalize_receipt_name(receipt_name: str, mode: str) -> str:
     return name
 
 
-def clear_receipt_files(archive_root: Path) -> None:
-    """Drop previous receipt files (same-name overwrite; a failed rerun must not leave a stale receipt)."""
-    for name in _RECEIPT_FILES:
+RETIRED_DIRNAME = ".previous"
+
+
+def retire_receipt_files(archive_root: Path) -> None:
+    """Retire previous receipt files before a rerun (same-name overwrite semantics).
+
+    Old artifacts are moved to ``<receipt_dir>/.previous/`` instead of deleted: a failed rerun
+    must not present a stale receipt to the gates, but the last successful receipt is kept as
+    evidence (and shows the agent which arguments worked). Hidden dirs are ignored by the
+    receipt listers/checkers.
+    """
+    retired = archive_root / RETIRED_DIRNAME
+    retired.mkdir(parents=True, exist_ok=True)
+    for name in (*_RECEIPT_FILES, "failed_run.json"):
         target = archive_root / name
         if target.is_file():
-            target.unlink()
+            os.replace(target, retired / name)
+    for stale in retired.iterdir():
+        if stale.is_file() and stale.name not in _RECEIPT_FILES and stale.name != "failed_run.json":
+            stale.unlink()
 
 
 def run_gsim_receipt(host: str, windows_path: str, linux_path: str, *, receipt_name: str = "",
@@ -430,7 +445,9 @@ def run_gsim_receipt(host: str, windows_path: str, linux_path: str, *, receipt_n
 
     Extra kwargs are passed straight to :func:`run_gsim`
     (mode/test/regr_list/group/block/cov/wave/clean/seed/load_bashrc/timeout/connect_timeout/runner).
-    Same-name overwrite: old receipt files are removed before the run; ``save=False`` archives to a scratch
+    Same-name overwrite: the previous receipt files are retired to ``<receipt_dir>/.previous/`` before the
+    run (a failed rerun leaves no stale receipt but keeps the last successful one as evidence, plus a
+    ``failed_run.json`` describing the failure). ``save=False`` archives to a scratch
     directory outside the project. Returns the run_gsim payload plus ``receipt_name``, ``receipt_dir``
     and ``receipt_rel_path`` (relative to project_root; '' when save=False or no receipt.json was written).
     """
@@ -441,7 +458,7 @@ def run_gsim_receipt(host: str, windows_path: str, linux_path: str, *, receipt_n
     if save:
         archive_root = project_root / output_dir / "receipts" / name
         archive_root.mkdir(parents=True, exist_ok=True)
-        clear_receipt_files(archive_root)
+        retire_receipt_files(archive_root)
     else:
         archive_root = Path(tempfile.mkdtemp(prefix="uvmonvm_run_"))
     result = dict(run_gsim(host, windows_path, linux_path, archive_root=str(archive_root), **kwargs))
@@ -451,4 +468,19 @@ def run_gsim_receipt(host: str, windows_path: str, linux_path: str, *, receipt_n
     result["receipt_name"] = name
     result["receipt_dir"] = str(archive_root)
     result["receipt_rel_path"] = receipt_rel
+    if save and not result.get("ok"):
+        # Failed rerun: keep the retired (last successful) receipt in .previous/ and record why this
+        # run failed, so the agent can diff its parameter changes against the working invocation.
+        (archive_root / "failed_run.json").write_text(json.dumps({
+            "run_id": result.get("run_id"),
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "mode": result.get("mode"),
+            "args": result.get("args"),
+            "exit_code": result.get("exit_code"),
+            "timed_out": result.get("timed_out"),
+            "issues": (result.get("review") or {}).get("issues", []),
+            "stdout_tail": result.get("stdout_tail", "")[-2000:],
+        }, ensure_ascii=False, indent=2), encoding="utf-8")
+        result["previous_receipt_dir"] = (archive_root / RETIRED_DIRNAME).relative_to(project_root).as_posix() \
+            if any((archive_root / RETIRED_DIRNAME).iterdir()) else ""
     return result

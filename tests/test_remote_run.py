@@ -215,3 +215,52 @@ def test_run_gsim_receipt_rejects_unknown_name_and_save_false_skips_receipts(tmp
     else:
         raise AssertionError("expected ValueError for unknown receipt_name")
     assert not (root / "ai-docs" / "receipts").exists()
+
+
+def test_run_gsim_receipt_failed_rerun_retires_previous_receipt(tmp_path):
+    """A failed rerun moves the previous receipt to .previous/ (evidence) and writes failed_run.json.
+
+    task-6 regression: the old behaviour deleted the successful receipt, so after one bad rerun the
+    stage gate said 'missing receipt' forever and the model could not diff its own parameter changes.
+    """
+    root = _project(tmp_path)
+    calls = {"fail": False}
+
+    def runner(config, script, timeout):
+        if script == "date +%s":
+            return _ok("1000\n")
+        if "grievous.py" in script:
+            if calls["fail"]:
+                return ExecResult(script=script, exit_code=1, stdout="gsim died\n", stderr="", duration_s=0.01)
+            return _ok("out\nGSIM_RESULT_JSON=/home/nemo/sim/demo/hello_world/result.json\n")
+        if script.startswith('cat "/home/nemo/sim/demo/hello_world/result.json"'):
+            return _ok(json.dumps(RESULT))
+        if script.startswith('cat "/home/nemo/sim/demo/hello_world/grievous.log"'):
+            return _ok("PASS banner\n")
+        if script.startswith('cat "/home/nemo/sim/demo/hello_world/latest_sim.log"'):
+            return _ok("UVM Report Summary\n")
+        return ExecResult(script=script, exit_code=1, stdout="", stderr="not found", duration_s=0.01)
+
+    ok_result = run_gsim_receipt("h", str(root), "/home/nemo/projects/demo", test="hello_world",
+                                 receipt_name="compile", runner=runner)
+    assert ok_result["ok"] is True
+    smoke = root / "ai-docs" / "receipts" / "compile"
+    assert (smoke / "result.json").is_file()
+
+    calls["fail"] = True
+    failed = run_gsim_receipt("h", str(root), "/home/nemo/projects/demo", test="hello_world",
+                              receipt_name="compile", runner=runner)
+    assert failed["ok"] is False
+    assert not (smoke / "result.json").is_file()          # no stale receipt presented to gates
+    assert (smoke / ".previous" / "result.json").is_file()  # last success kept as evidence
+    failed_run = json.loads((smoke / "failed_run.json").read_text(encoding="utf-8"))
+    assert failed_run["exit_code"] == 1
+    assert failed["previous_receipt_dir"] == "ai-docs/receipts/compile/.previous"
+
+    calls["fail"] = False
+    recovered = run_gsim_receipt("h", str(root), "/home/nemo/projects/demo", test="hello_world",
+                                 receipt_name="compile", runner=runner)
+    assert recovered["ok"] is True
+    assert (smoke / "result.json").is_file()
+    assert not (smoke / "failed_run.json").is_file()      # retired with the next run
+    assert (smoke / ".previous" / "failed_run.json").is_file()
