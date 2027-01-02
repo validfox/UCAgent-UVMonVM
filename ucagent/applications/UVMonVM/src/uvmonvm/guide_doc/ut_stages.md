@@ -79,7 +79,7 @@
 
 ## 带处理器的项目（SoC）：档案、固件与 C-SV 交互（2027-01-02）
 
-有些项目带 CPU（例：mcuplus 是 Cortex-M0），一个 test 往往由 `digital/dv/tests/<test>/<test>.sv` 和同目录 `src_mcu0/main.c` 两部分组成；有些项目没有处理器（纯 RTL）。uvmonvm 不靠猜，而用「项目档案 + 交互说明 + 门禁」处理这种差异。
+有些项目带 CPU（例：mcuplus 是 Cortex-M0），一个 test 往往由 `digital/dv/tests/<test>/<test>.sv` 和同目录 `src_mcu0/main.c` 两部分组成；有些项目没有处理器（纯 RTL）。uvmonvm 不靠猜，而用「项目档案 + 交互说明 + 门禁」处理这种差异。**动手写 SoC 用例前先读 `guide_doc/hello_world_c_sv.md`**：mcuplus `hello_world` 示例的逐行解读（C 固件 + SV test 怎么写、握手怎么配对、日志时间轴、常见坑）。
 
 ### 1. 项目档案 `digital/dv/uvmonvm_project.yaml`（用户/项目提供，只读）
 
@@ -117,12 +117,13 @@ uvm_c:
 - `## C-SV 交互`：机制与 API 对照、同步 id、打印与检查（`info()` → 日志 `[msgmon]`）、多核编号；
 - `## 分工规则`：C 放什么、SV 放什么、同步约定、可参考的既有测试。
 
-mcuplus 已确认的事实（写文档时以此为准）：C 端 `wait4tb(id)` / `sync2tb(id)` / `info()`（`dv/cortexm0/c/*.c`、`message.c`）↔ SV 端 `wait_for_sync(id)` / `send_sync(id)` / `wait_for_main()`（`mcuplus_base_test`）。以 `hello_world` 为例：`main.c` 先 `wait4tb(100)` → `sync2tb(100)` → `wait4tb(100)`，`hello_world.sv` 对应 `send_sync(100)` → `wait_for_sync(100)` → `send_sync(100)` → `wait_for_main()`。
+mcuplus 已确认的事实（写文档时以此为准）：C 端 `wait4tb(id)` / `sync2tb(id)` / `info()`（`dv/cortexm0/c/*.c`、`message.c`）↔ SV 端 `wait_for_sync(id)` / `send_sync(id)` / `wait_for_main()`（`mcuplus_base_test`）。以 `hello_world` 为例：`main.c` 先 `wait4tb(100)` → `sync2tb(100)` → `wait4tb(100)`，`hello_world.sv` 对应 `send_sync(100)` → `wait_for_sync(100)` → `send_sync(100)` → `wait_for_main()`。**`hello_world` 的逐行解读、握手配对表、日志时间轴与"照抄改法"见 `guide_doc/hello_world_c_sv.md`（写 SoC test 前必读）。** 同步 id 只能用 `dv/env/mcuplus_environment.sv` 里已注册的 `100/101/102`（1025 是 mainDone 专用），不要发明新 id。
 
 ### 3. 固件规则（门禁生效）
 
 - 路径：`digital/dv/tests/<test>/src_mcu0/main.c`，与 `<test>.sv` 同级（gsim 里 `$case_dir = dirname(test_path)`；`sim.setup` 按 `$case_dir/src_mcu0` 找固件）。
 - **不写 `src_mcu0` 时 gsim 用 `dv/script/default_main.c`**：内容只有 `info("hello from default main.c"); mainDone;`，**没有任何 sync 握手**。SV 若调 `wait_for_sync/send_sync/wait_for_main` 会一直等到超时（看起来像环境坏了，其实是没有固件）。
+- **同步 id 只能用已注册的**：`dv/env/mcuplus_environment.sv` 的 `talk_subenv.build_phase` 里 `corsync.register(100/101/102)`（100/101/102 可用；1025=mainDone、1024=rstDone 专用）。用了未注册 id 会报 `uvm_error`「sync channel N not registered」且消息根本不发出去；`mcuplus_environment.sv` 是只读资产改不了 → 新 test 复用 100/101/102，不要发明新 id。同一 id 可多次握手（按顺序配对）。
 - 门禁（`UvmTemplateChecker`（env_generate）、`UvmCaseWriteChecker`（case_write），仅 SoC 项目）：SV 里出现档案 `uvm_c.sv_api` 的握手 API → 同目录必须有 `src_mcu0/main.c` 且非空、无占位；固件文件存在时也检查非空/无占位。不用握手的纯 SV test 可以不写固件。
 - 只读：既有 tests（含其 `src_mcu0/main.c`）是受保护资产；只能在**新建** test 目录里写自己的固件。
 - 编译诊断：gsim 的 `make` 把 gcc 输出重定向到 run_dir 的 `gcc_0.log`；`UvmRun` 归档回执时会一并拉回 `{OUT}/receipts/<name>/gcc_0.log`（有则归档），固件编译失败先看它。
@@ -141,7 +142,7 @@ SoC 项目的 `{OUT}/test_plan.md` 必须加一节，每个 TC 一行：
 
 ### 5. 8B 模型策略：先复制再改
 
-- 优先从 `uvm_c.reference_tests`（mcuplus：`hello_world`、`uart_trial_test`）里选最接近的既有 test，**同时复制 `<test>.sv` 与 `src_mcu0/main.c` 到新目录**（新目录名不能与既有重名），只改最小内容：同步 id、等哪个寄存器/值、打印文案；
+- 优先从 `uvm_c.reference_tests`（mcuplus：`hello_world`、`uart_trial_test`）里选最接近的既有 test，**同时复制 `<test>.sv` 与 `src_mcu0/main.c` 到新目录**（新目录名不能与既有重名），只改最小内容：同步 id（只能用 100/101/102）、等哪个寄存器/值、打印文案；具体改法见 `guide_doc/hello_world_c_sv.md` 第 5 节；
 - 不从零设计固件架构、不用 `default_main.c` 配带握手的新 test、不改既有 tests；
 - 新 test 若只做纯 SV 侧行为（如 SWD agent 驱动，无需 CPU 固件），SV 不要调用握手 API，也就不需要 `src_mcu0`。
 
