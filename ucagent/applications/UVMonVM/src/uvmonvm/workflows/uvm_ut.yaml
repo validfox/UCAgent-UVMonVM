@@ -71,7 +71,7 @@ mission:
       目录语义（不确定直接问用户，不猜不造）：dv/etc/env.f=UVM 相关 package/interface；dv/etc/tb.f=testbench（tb_top 或非 UVM 文件）；
       dv/etc/model.f（可选）=模型文件列表（模型在 dv/models/）；rtl.f 是设计侧自带的文件列表（digital/design/etc/rtl.f、digital/design/<block>/etc/rtl.f），
       digital/dv/etc/ 下禁止新建 rtl.f；项目没有 rtl.f 不要自建，要把 design 文件加入仿真用 dv/sim.setup 的 DESIGN_FILES（见规则 ⑬⑭）。
-      没有 spec 时从 RTL 推导并在文档注明“规格来源：RTL 推导（warning）”；spec 放 {OUT}/inputs/。
+      没有 spec 时从 RTL 推导并在文档注明“规格来源：RTL 推导（warning）”；spec 放 {OUT}/inputs/（约定名 spec.md，preflight 必须实际列出 {OUT}/inputs/ 目录确认）。
 
       严格遵守：① 所有通过/失败/覆盖率数字只来自 gsim 的 result.json 回执与 latest_sim.log，不得编造或改写；
       ② 通过 = result.json status 为 pass（WARN 不算过）+ compile_ok/sim_done 为 true + 日志 UVM_ERROR=0、UVM_FATAL=0、test_done；
@@ -99,7 +99,7 @@ stage:
   desc: 盘点项目结构与输入
   task:
   - 读取 guide_doc/ut_stages.md，检查工作区根目录下 digital/project.cshrc、digital/dv/sim.setup、digital/dv/script/grievous.py、digital/dv/uvc/_template/rename.csh 是否存在；看 digital/dv/etc/ 下 env.f / tb.f（model.f 可选）；再看 design 侧是否自带 rtl.f（顶层项目 digital/design/etc/rtl.f；`<block>` 只是模块级项目的占位符，不要按字面路径读 digital/design/<block>/etc/rtl.f）。
-  - 在 {OUT}/inputs_inventory.md 写“## 输入清单”：项目结构事实（文件存在性）、文件列表语义（env.f=UVM 相关 package/interface；tb.f=testbench/非 UVM 文件；model.f（可选）+ dv/models/）、规格来源（有 spec 写路径，约定放 {OUT}/inputs/；没有 spec 就写“未提供，从 RTL 推导（warning）”）。
+  - 在 {OUT}/inputs_inventory.md 写“## 输入清单”：项目结构事实（文件存在性）、文件列表语义（env.f=UVM 相关 package/interface；tb.f=testbench/非 UVM 文件；model.f（可选）+ dv/models/）、规格来源。**规格来源判定是硬性动作，必须先用 PathList 列出 {OUT}/inputs/ 目录并逐个查看文件**：若存在项目方规格文件（约定名 {OUT}/inputs/spec.md，其他合理的规格文件名也算），规格来源写“项目方规格：{OUT}/inputs/<文件名>（已通读）”，并把该文件内容作为后续 spec_analysis 的权威输入；{OUT}/inputs/ 为空（只有 uvm_c_interaction.md 等约定文档、没有规格）才写“未提供 spec，规格来源：RTL 推导（warning）”。
   - 目录结构有任何不确定（例如模块级 block、rtl.f）直接问用户，不要猜测、不要自建目录/文件；digital/dv/etc/ 下禁止新建 rtl.f（rtl.f 只在 design 侧，见 guide_doc「设计文件与 rtl.f」与规则 ⑬）。
   - 项目档案：读取 digital/dv/uvmonvm_project.yaml（若存在，只读）；不存在时按 sim.setup 的 PRE_SIM_CMD、dv/script/default_main.c、dv/tests/**/src_mcu*/main.c、script/makefile 的工具链判断是否为 SoC 项目及处理器类型（arm/riscv/无），写入 {OUT}/inputs/project_profile.yaml 并在 inputs_inventory.md 的“## 输入清单”记录 project_kind 与 processor。
   - 若为 SoC 项目（有处理器）：查看 {OUT}/inputs/uvm_c_interaction.md 是否已存在（用户提供则不要改）；不存在则按 guide_doc「带处理器的项目（SoC）」模板，先读 guide_doc/hello_world_c_sv.md（hello_world 的 C/SV 逐行解读、握手配对表、常见坑），再读参考测试（如 dv/tests/hello_world/hello_world.sv 与其 src_mcu0/main.c），写出 {OUT}/inputs/uvm_c_interaction.md，必须含 `## 固件与构建`、`## C-SV 交互`、`## 分工规则` 三节；同时清点既有 tests 的 src_mcu0/main.c（只读，不要改）。
