@@ -376,3 +376,158 @@ def test_test_with_unknown_base_class_is_rejected(tmp_path):
     ok, info = _check_stage(workspace, "env_generate")
     assert ok is False
     assert "no UVM test class" in str(info)
+
+
+# ---- SoC / processor firmware profile (2027-01-02) --------------------------------------
+
+SOC_PROFILE = """schema_version: 1
+project_kind: soc
+processor:
+  arch: arm
+  core: cortex-m0
+  toolchain: arm-none-eabi-gcc
+  cores: 1
+  firmware:
+    test_subdir: src_mcu{index}
+    main_file: main.c
+    default_main: digital/dv/script/default_main.c
+uvm_c:
+  mechanism: tb_channel
+  c_api: [wait4tb, sync2tb, info]
+  sv_api: [wait_for_sync, send_sync, wait_for_main]
+"""
+
+INTERACTION_MD = """# C/SV 交互说明
+
+## 固件与构建
+- 固件位于 digital/dv/tests/<test>/src_mcu0/main.c，由 sim.setup 的 PRE_SIM_CMD 复制并编译。
+
+## C-SV 交互
+- C 端 wait4tb / sync2tb / info 对应 SV 端 wait_for_sync / send_sync / wait_for_main。
+
+## 分工规则
+- C 负责寄存器、软件流程与等待硬件事件；SV 负责 agent 激励、monitor、scoreboard 与检查。
+"""
+
+
+def _make_soc(workspace: Path, with_doc: bool = True) -> None:
+    (workspace / "digital" / "dv" / "uvmonvm_project.yaml").write_text(SOC_PROFILE, encoding="utf-8")
+    if with_doc:
+        (workspace / "ai-docs" / "inputs").mkdir(parents=True, exist_ok=True)
+        (workspace / "ai-docs" / "inputs" / "uvm_c_interaction.md").write_text(INTERACTION_MD, encoding="utf-8")
+
+
+def test_soc_preflight_requires_interaction_doc(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    _make_soc(workspace, with_doc=False)
+    ok, info = _check_stage(workspace, "preflight")
+    assert ok is False
+    assert "uvm_c_interaction.md" in str(info)
+    (workspace / "ai-docs" / "inputs").mkdir(parents=True, exist_ok=True)
+    (workspace / "ai-docs" / "inputs" / "uvm_c_interaction.md").write_text(INTERACTION_MD, encoding="utf-8")
+    ok, info = _check_stage(workspace, "preflight")
+    assert ok is True, info
+
+
+def test_invalid_project_kind_is_rejected(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    (workspace / "digital" / "dv" / "uvmonvm_project.yaml").write_text(
+        "schema_version: 1\nproject_kind: fpga\n", encoding="utf-8")
+    ok, info = _check_stage(workspace, "preflight")
+    assert ok is False
+    assert "project_kind must be one of" in str(info)
+
+
+def test_rtl_only_profile_needs_no_interaction_doc(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    (workspace / "digital" / "dv" / "uvmonvm_project.yaml").write_text(
+        "schema_version: 1\nproject_kind: rtl_only\n", encoding="utf-8")
+    ok, info = _check_stage(workspace, "preflight")
+    assert ok is True, info
+
+
+def test_profile_is_protected_after_preflight(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    _make_soc(workspace)
+    ok, info = _check_stage(workspace, "preflight")
+    assert ok is True, info
+    profile = workspace / "digital" / "dv" / "uvmonvm_project.yaml"
+    profile.write_text(profile.read_text(encoding="utf-8") + "# changed\n", encoding="utf-8")
+    ok, info = _check_stage(workspace, "env_generate")
+    assert ok is False
+    assert "protected file was modified: digital/dv/uvmonvm_project.yaml" in str(info)
+
+
+def test_profile_auto_detection(tmp_path):
+    from uvmonvm.profile import load_profile
+
+    empty = tmp_path / "rtl"
+    (empty / "digital" / "dv").mkdir(parents=True)
+    assert load_profile(empty).project_kind == "rtl_only"
+
+    soc = tmp_path / "soc"
+    (soc / "digital" / "dv" / "script").mkdir(parents=True)
+    (soc / "digital" / "dv" / "sim.setup").write_text(
+        "PRE_SIM_CMD: \\make -f $DV_ROOT/script/makefile TEST=$case_name\nPRE_SIM_CMD: which arm-none-eabi-gcc\n",
+        encoding="utf-8")
+    (soc / "digital" / "dv" / "script" / "default_main.c").write_text("int main(void){return 0;}\n", encoding="utf-8")
+    profile = load_profile(soc)
+    assert profile.project_kind == "soc" and profile.source == "detected"
+    assert profile.arch == "arm" and profile.toolchain == "arm-none-eabi-gcc"
+
+
+def test_soc_case_plan_requires_c_sv_split(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    _make_soc(workspace)
+    ok, info = _check_stage(workspace, "case_plan")
+    assert ok is False
+    assert "## C/SV 分工" in str(info)
+    plan = workspace / "ai-docs" / "test_plan.md"
+    plan.write_text(plan.read_text(encoding="utf-8") + (
+        "\n## C/SV 分工\n"
+        "- TC-1 hello_world：C(固件) wait4tb(100)/sync2tb(100)；SV(TB) send_sync(100)/wait_for_sync(100)；同步 id=100；检查点 UVM_ERROR=0\n"
+        "- TC-2 hello_world：C(固件) 同上；SV(TB) 同上；同步 id=100；检查点 TEST_DONE\n"
+    ), encoding="utf-8")
+    ok, info = _check_stage(workspace, "case_plan")
+    assert ok is True, info
+
+
+def test_soc_case_write_requires_firmware_for_handshake_test(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    _make_soc(workspace)
+    sv = workspace / "digital" / "dv" / "tests" / "hello_world" / "hello_world.sv"
+    sv.write_text(
+        "class hello_world extends mcuplus_base_test;\n"
+        "  task run_phase(uvm_phase phase); send_sync(100); wait_for_sync(100); endtask\n"
+        "endclass\n", encoding="utf-8")
+    ok, info = _check_stage(workspace, "case_write")
+    assert ok is False
+    assert "handshake API" in str(info) and "src_mcu0/main.c" in str(info)
+    firmware = workspace / "digital" / "dv" / "tests" / "hello_world" / "src_mcu0" / "main.c"
+    firmware.parent.mkdir(parents=True)
+    firmware.write_text("int main(void) { wait4tb(100); sync2tb(100); return 0; }\n", encoding="utf-8")
+    ok, info = _check_stage(workspace, "case_write")
+    assert ok is True, info
+
+
+def test_soc_pure_sv_test_needs_no_firmware(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    _make_soc(workspace)
+    sv = workspace / "digital" / "dv" / "tests" / "hello_world" / "hello_world.sv"
+    sv.write_text(
+        "class hello_world extends mcuplus_base_test;\n"
+        "  task run_phase(uvm_phase phase); #10ns; endtask\n"
+        "endclass\n", encoding="utf-8")
+    ok, info = _check_stage(workspace, "case_write")
+    assert ok is True, info
+
+
+def test_soc_firmware_placeholder_is_rejected(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    _make_soc(workspace)
+    firmware = workspace / "digital" / "dv" / "tests" / "hello_world" / "src_mcu0" / "main.c"
+    firmware.parent.mkdir(parents=True)
+    firmware.write_text("int main(void) { /* TODO: firmware */ return 0; }\n", encoding="utf-8")
+    ok, info = _check_stage(workspace, "env_generate")
+    assert ok is False
+    assert "placeholder text" in str(info) and "main.c" in str(info)

@@ -77,6 +77,74 @@
 - **env_generate 阶段本身要求 compile 回执**：`UvmRun(mode='single', test='<可编译的 test，如 hello_world>', receipt_name='compile')` 且 `compile_ok=true`（回执指纹需与当前源码一致）——写不出能编译的环境就过不了本阶段。
 - 改动任何 `.sv`/`.f` 后要重跑 UvmRun（指纹 stale 检查）。
 
+## 带处理器的项目（SoC）：档案、固件与 C-SV 交互（2027-01-02）
+
+有些项目带 CPU（例：mcuplus 是 Cortex-M0），一个 test 往往由 `digital/dv/tests/<test>/<test>.sv` 和同目录 `src_mcu0/main.c` 两部分组成；有些项目没有处理器（纯 RTL）。uvmonvm 不靠猜，而用「项目档案 + 交互说明 + 门禁」处理这种差异。
+
+### 1. 项目档案 `digital/dv/uvmonvm_project.yaml`（用户/项目提供，只读）
+
+优先级：**项目文件 > 自动探测 > 默认 RTL-only**。文件存在时 preflight 记录 sha256 基线保护，agent 不得改。示例（mcuplus 的值）：
+
+```yaml
+schema_version: 1
+project_kind: soc            # soc | rtl_only
+processor:
+  arch: arm                  # arm | riscv | other | none
+  core: cortex-m0
+  toolchain: arm-none-eabi-gcc
+  cores: 1
+  firmware:
+    test_subdir: src_mcu{index}   # 相对 digital/dv/tests/<test>/
+    main_file: main.c
+    default_main: digital/dv/script/default_main.c
+    build_hook: pre_sim_cmd
+uvm_c:
+  interaction_doc: inputs/uvm_c_interaction.md   # 相对 {OUT}
+  mechanism: tb_channel
+  c_api: [wait4tb, sync2tb, info]
+  sv_api: [wait_for_sync, send_sync, wait_for_main]
+  reference_tests: [hello_world, uart_trial_test]
+```
+
+- 没有档案文件时自动探测：`sim.setup` 的 `PRE_SIM_CMD` 且带 `makefile`/`gcc`、`dv/script/default_main.c`、`dv/tests/**/src_mcu*/main.c`、`script/makefile` 中出现 `arm-none-eabi`/`riscv` → `soc` + 对应 arch；都没有 → `rtl_only`。有疑问问用户，不要猜。
+- `project_kind: rtl_only` 时下面的固件规则、交互说明、C/SV 分工都不启用（纯 SV 流程）。
+
+### 2. 交互说明 `{OUT}/inputs/uvm_c_interaction.md`（SoC 项目 preflight 门禁）
+
+用户提供则直接读、不要改；没有则由 agent 读档案与参考测试后写。必须含三节（`UvmPreflightChecker` 检查）：
+
+- `## 固件与构建`：固件路径规则（`tests/<test>/src_mcu0/main.c`）、默认固件 `dv/script/default_main.c`、构建流程（`sim.setup` 的 `PRE_SIM_CMD`：复制 `main.c` → `$run_dir/main0.c` → 工具链 `make -f dv/script/makefile` → `image_0.hex` / `rom_code_0.axf`；无工具链时退化为 `warning_main.*`）；
+- `## C-SV 交互`：机制与 API 对照、同步 id、打印与检查（`info()` → 日志 `[msgmon]`）、多核编号；
+- `## 分工规则`：C 放什么、SV 放什么、同步约定、可参考的既有测试。
+
+mcuplus 已确认的事实（写文档时以此为准）：C 端 `wait4tb(id)` / `sync2tb(id)` / `info()`（`dv/cortexm0/c/*.c`、`message.c`）↔ SV 端 `wait_for_sync(id)` / `send_sync(id)` / `wait_for_main()`（`mcuplus_base_test`）。以 `hello_world` 为例：`main.c` 先 `wait4tb(100)` → `sync2tb(100)` → `wait4tb(100)`，`hello_world.sv` 对应 `send_sync(100)` → `wait_for_sync(100)` → `send_sync(100)` → `wait_for_main()`。
+
+### 3. 固件规则（门禁生效）
+
+- 路径：`digital/dv/tests/<test>/src_mcu0/main.c`，与 `<test>.sv` 同级（gsim 里 `$case_dir = dirname(test_path)`；`sim.setup` 按 `$case_dir/src_mcu0` 找固件）。
+- **不写 `src_mcu0` 时 gsim 用 `dv/script/default_main.c`**：内容只有 `info("hello from default main.c"); mainDone;`，**没有任何 sync 握手**。SV 若调 `wait_for_sync/send_sync/wait_for_main` 会一直等到超时（看起来像环境坏了，其实是没有固件）。
+- 门禁（`UvmTemplateChecker`（env_generate）、`UvmCaseWriteChecker`（case_write），仅 SoC 项目）：SV 里出现档案 `uvm_c.sv_api` 的握手 API → 同目录必须有 `src_mcu0/main.c` 且非空、无占位；固件文件存在时也检查非空/无占位。不用握手的纯 SV test 可以不写固件。
+- 只读：既有 tests（含其 `src_mcu0/main.c`）是受保护资产；只能在**新建** test 目录里写自己的固件。
+- 编译诊断：gsim 的 `make` 把 gcc 输出重定向到 run_dir 的 `gcc_0.log`；`UvmRun` 归档回执时会一并拉回 `{OUT}/receipts/<name>/gcc_0.log`（有则归档），固件编译失败先看它。
+
+### 4. C/SV 分工（case_plan 门禁 `## C/SV 分工`）
+
+| 放 C 固件（CPU 视角） | 放 SV testbench（TB 视角） |
+| --- | --- |
+| 启动/复位后配置寄存器、开中断、外设驱动、等待硬件事件、应用级软件流程、需要 CPU 执行且跨微秒以上的时序 | 外部 agent 激励与响应（UART/SWD 等）、monitor/scoreboard、force/backdoor 注入、寄存器/内存检查、covergroup/assertion、同步给固件的 `send_sync/wait_for_sync` |
+
+SoC 项目的 `{OUT}/test_plan.md` 必须加一节，每个 TC 一行：
+
+`- TC-1 <test>：C(固件) <做什么>；SV(TB) <做什么>；同步 <C API(id) ↔ SV API(id)>；检查点 <检查什么>`
+
+`UvmCasePlanChecker` 会检查 `## C/SV 分工` 存在、覆盖所有 TC-*、明确写出 C 和 SV 两侧。
+
+### 5. 8B 模型策略：先复制再改
+
+- 优先从 `uvm_c.reference_tests`（mcuplus：`hello_world`、`uart_trial_test`）里选最接近的既有 test，**同时复制 `<test>.sv` 与 `src_mcu0/main.c` 到新目录**（新目录名不能与既有重名），只改最小内容：同步 id、等哪个寄存器/值、打印文案；
+- 不从零设计固件架构、不用 `default_main.c` 配带握手的新 test、不改既有 tests；
+- 新 test 若只做纯 SV 侧行为（如 SWD agent 驱动，无需 CPU 固件），SV 不要调用握手 API，也就不需要 `src_mcu0`。
+
 ## 新用例的回归列表（case_write 之后，case_run 之前）
 
 - 本轮新写/修改的 test 必须登记到 `digital/dv/regr/` 下的**新列表文件** `ai_<时间戳>.lst`（文件名自起，如 `ai_20261231_1600.lst`；不要改已有的 `ai.lst` 等旧列表）。
@@ -90,7 +158,7 @@
 
 - 参数：`mode`（`single`｜`regression`）、`test`（single 必填，且必须是 `digital/dv/tests/<test>/<test>.sv` 下已存在的 test 名）、`regr_list`/`group`（regression 必填，`group` 要与 `digital/dv/regr/<list>` 的分组一致）、`block`（模块级目录名，由用户指定；**顶层项目不传 block**，空=顶层；不要把 UVC/环境/test 名当 block 填，否则 gsim 会因 `-b <不存在的 block>` 立刻失败）、`cov`（`-cov -cm`）、`wave`（`-w`）、`clean`（`-c`）、`seed`（`-s`）、`timeout_s`（默认 1200）、`receipt_name`（`compile`｜`smoke`｜`case_run`｜`coverage`｜`final_regression`；缺省 single→`smoke`，regression→`case_run`）、`save`（默认 true）。
 - 值不得以 `-` 开头。配置来自 Web `/remote/` 页保存的 `~/.ucagent/remote.json`；`linux_path` 缺省 `/home/<host 用户>/projects/<PRJ_NAME>`。
-- 回执写到 `{OUT}/receipts/<receipt_name>/`：`result.json`、`latest_sim.log`（有则）、`grievous.log`（有则）、`receipt.json`（含 `run_id`、`input_fingerprint`、`rtl_fingerprint`、`dv_fingerprint`）。**同名覆盖**（重跑前会清掉该目录旧回执文件，失败不会留旧回执）。
+- 回执写到 `{OUT}/receipts/<receipt_name>/`：`result.json`、`latest_sim.log`（有则）、`grievous.log`（有则）、`gcc_0.log`（有则，SoC 固件编译日志）、`receipt.json`（含 `run_id`、`input_fingerprint`、`rtl_fingerprint`、`dv_fingerprint`）。**同名覆盖**（重跑前会清掉该目录旧回执文件，失败不会留旧回执）。
 - 示例：`UvmRun(mode='single', test='hello_world', receipt_name='compile')`（编译/冒烟都用 single）；`UvmRun(mode='single', test='hello_world', receipt_name='smoke')`；`UvmRun(mode='regression', regr_list='ai.lst', group='A', cov=True, receipt_name='case_run')`（只有回归类才用 regression）。
 - 返回：`{ok, run_id, receipt, result_review{ok,issues,warnings,summary}, stdout_tail, ...}`；失败带 `error_code/error/next_action`。
 
@@ -111,14 +179,14 @@
 
 | # | 阶段 | 产物 | 门禁（Checker） |
 | --- | --- | --- | --- |
-| 1 | preflight | `{OUT}/inputs_inventory.md` | `UvmPreflightChecker`：`project.cshrc`/`sim.setup`/`grievous.py`/`uvc/_template/rename.csh` 存在；清单有 `## 输入清单` |
+| 1 | preflight | `{OUT}/inputs_inventory.md`（SoC 另有 `{OUT}/inputs/uvm_c_interaction.md`） | `UvmPreflightChecker`：`project.cshrc`/`sim.setup`/`grievous.py`/`uvc/_template/rename.csh` 存在；清单有 `## 输入清单`；SoC（profile 声明或自动探测）另要求 `uvm_c_interaction.md` 含 `## 固件与构建`/`## C-SV 交互`/`## 分工规则` |
 | 2 | spec_analysis | `{OUT}/spec_analysis.md` | `UvmSpecChecker`：`## 功能点` 有 F-* 编号、`## 风险` |
 | 3 | verification_plan | `{OUT}/verification_plan.md` | `UvmPlanChecker`：TP-*、CG-*，每个 F-* 在计划中被引用 |
-| 4 | env_generate | `digital/dv/tests/<new_test>/`（复用既有环境时只加新 test）；或 `digital/dv/uvc/<new>_uvc/` + `etc/env.f` 追加；`{OUT}/receipts/compile/` | `UvmTemplateChecker`：UVC 目录（复用既有或按模板派生）、无 `xwing` 残留、env.f 引用、真实 UVM 包（uvm_pkg/uvm_macros/extends uvm_*）、test（`extends uvm_test` 或既有的 `extends <base_test>`）、**compile 回执 compile_ok=true**、受保护文件未变、`{OUT}/receipts/**` 下无 `.sv/.f` |
+| 4 | env_generate | `digital/dv/tests/<new_test>/`（复用既有环境时只加新 test）；或 `digital/dv/uvc/<new>_uvc/` + `etc/env.f` 追加；`{OUT}/receipts/compile/` | `UvmTemplateChecker`：UVC 目录（复用既有或按模板派生）、无 `xwing` 残留、env.f 引用、真实 UVM 包（uvm_pkg/uvm_macros/extends uvm_*）、test（`extends uvm_test` 或既有的 `extends <base_test>`）、**compile 回执 compile_ok=true**、受保护文件未变、`{OUT}/receipts/**` 下无 `.sv/.f`；SoC 项目握手 SV 必须有固件 |
 | 5 | compile | `{OUT}/receipts/compile/` | `UvmCompileChecker`：回执合法 + 指纹一致 + `compile_ok=true` |
 | 6 | smoke | `{OUT}/receipts/smoke/` | `UvmSmokeChecker`：pass/compile_ok/sim_done/UVM_ERROR=FATAL=0/test_done + 指纹一致 |
-| 7 | case_plan | `{OUT}/test_plan.md` | `UvmCasePlanChecker`：`## 用例清单` 有 TC-* |
-| 8 | case_write | `digital/dv/tests/<t>/<t>.sv` + `digital/dv/regr/ai_<时间戳>.lst` | `UvmCaseWriteChecker`：非空、有 class、无占位 |
+| 7 | case_plan | `{OUT}/test_plan.md` | `UvmCasePlanChecker`：`## 用例清单` 有 TC-*；SoC 项目另要求 `## C/SV 分工` 覆盖全部 TC 并写明 C 与 SV 侧 |
+| 8 | case_write | `digital/dv/tests/<t>/<t>.sv`（SoC 可带 `src_mcu0/main.c`）+ `digital/dv/regr/ai_<时间戳>.lst` | `UvmCaseWriteChecker`：非空、有 class、无占位；SoC 项目 SV 用握手 API 时必须有同目录 `src_mcu0/main.c`（非空/无占位） |
 | 9 | case_run | `{OUT}/receipts/case_run/` | `UvmCaseRunChecker`：回归回执合法、pass、指纹一致；`UvmRegrListChecker`：新列表 `ai_<时间戳>.lst` 覆盖 test_plan 全部 test（group=default、repeat≥1） |
 | 10 | coverage_closure | `{OUT}/coverage_review.md` + `{OUT}/receipts/coverage/` | `UvmCoverageChecker`：overall_percent(SCORE)≥100、指纹一致，文档重述该数值 |
 | 11 | final_regression | `{OUT}/receipts/final_regression/` | `UvmFinalRegressionChecker`：pass、覆盖达标、指纹一致 |

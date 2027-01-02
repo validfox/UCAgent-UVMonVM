@@ -23,6 +23,7 @@ from ..wrapper.result import (
 )
 from .common import check_doc, find_ids, find_placeholders, read_text
 from .. import protection
+from ..profile import INTERACTION_HEADINGS, ProjectProfile, load_profile
 
 DEFAULT_OUTPUT = "ai-docs"
 DEFAULT_TARGET = 100.0
@@ -49,6 +50,48 @@ def _uvm_test_class_names(root: Path) -> set:
                 known.add(cls)
                 changed = True
     return known - {"uvm_test"}
+
+
+def _markdown_section(text: str, heading: str) -> str:
+    """Return the text of one ``## ...`` section (empty when the heading is absent)."""
+    idx = (text or "").find(heading)
+    if idx < 0:
+        return ""
+    rest = text[idx + len(heading):]
+    match = re.search(r"(?m)^##\s+", rest)
+    return rest[:match.start()] if match else rest
+
+
+def _firmware_issues(root: Path, profile: ProjectProfile, test_files: List[Path]) -> List[str]:
+    """SoC projects: handshake-using SV tests need their sibling C firmware (non-empty, no placeholders)."""
+    if not profile.has_processor:
+        return []
+    issues: List[str] = []
+    subdir = profile.firmware_subdir.format(index=0)
+    for source in test_files:
+        rel = source.relative_to(root).as_posix()
+        text = read_text(source) or ""
+        hits = profile.uses_sv_handshake(text)
+        fw = source.parent / subdir / profile.firmware_main
+        try:
+            fw_rel = fw.relative_to(root).as_posix()
+        except ValueError:
+            fw_rel = str(fw)
+        if hits and not fw.is_file():
+            issues.append(
+                f"{rel}: uses C/SV handshake API ({', '.join(hits)}) but firmware is missing: {fw_rel} "
+                "(write the firmware in the new test directory; the default firmware has no handshake "
+                "and the test would hang)"
+            )
+            continue
+        if fw.is_file():
+            fw_text = read_text(fw) or ""
+            if len(fw_text.strip()) < 10:
+                issues.append(f"firmware file is empty: {fw_rel}")
+            placeholder_hits = find_placeholders(fw_text)
+            if placeholder_hits:
+                issues.append(f"{fw_rel}: placeholder text {', '.join(sorted(set(placeholder_hits)))}")
+    return issues
 
 
 class _UvmChecker(Checker):
@@ -82,7 +125,8 @@ class _UvmChecker(Checker):
 
     def _verdict(self, issues: List[str], **extra: Any) -> tuple:
         # Existing project assets recorded at preflight must stay untouched (adopt mode).
-        issues = [*issues, *protection.check(self._root()), *self._receipt_junk()]
+        profile = load_profile(self._root())
+        issues = [*issues, *protection.check(self._root()), *self._receipt_junk(), *profile.errors]
         payload: Dict[str, Any] = {"ok": not issues, "issues": issues}
         payload.update(extra)
         return (not issues), payload
@@ -169,7 +213,15 @@ class UvmPreflightChecker(_UvmChecker):
                 if variable not in text:
                     issues.append(f"digital/project.cshrc does not define {variable}")
         issues.extend(check_doc(root, self._doc("inputs_inventory.md"), headings=("## 输入清单",)))
-        return self._verdict(issues)
+        profile = load_profile(root)
+        if profile.has_processor:
+            # SoC project: the C/SV interaction contract must be written (or user-provided) before work starts.
+            issues.extend(check_doc(
+                root, self._doc(profile.interaction_doc),
+                headings=INTERACTION_HEADINGS, min_chars=40,
+            ))
+        return self._verdict(issues, project_kind=profile.project_kind,
+                             processor_arch=profile.arch, profile_source=profile.source)
 
 
 class UvmSpecChecker(_UvmChecker):
@@ -280,6 +332,7 @@ class UvmTemplateChecker(_UvmChecker):
         data = review.get("data") or {}
         if data and data.get("compile_ok") is not True:
             issues.append(f"{receipt}: compile_ok must be true")
+        issues.extend(_firmware_issues(root, load_profile(root), sv_files))
         return self._verdict(issues, generated_uvc=sorted(path.name for path in generated))
 
 
@@ -343,6 +396,20 @@ class UvmCasePlanChecker(_UvmChecker):
         cases = find_ids(text, "TC")
         if not cases:
             issues.append(f"{doc} must list at least one case id (e.g. TC-1)")
+        profile = load_profile(root)
+        if profile.has_processor:
+            section = _markdown_section(text, "## C/SV 分工")
+            if not section.strip():
+                issues.append(
+                    f"{doc}: missing '## C/SV 分工' section (SoC project: one line per TC with "
+                    "C firmware behavior / SV testbench behavior / sync point / checkpoints)"
+                )
+            else:
+                missing = [tc for tc in cases if not re.search(rf"\b{re.escape(tc)}\b", section)]
+                if missing:
+                    issues.append(f"{doc}: '## C/SV 分工' does not cover: " + ", ".join(missing))
+                if not re.search(r"\bC\b", section) or not re.search(r"\bSV\b", section):
+                    issues.append(f"{doc}: '## C/SV 分工' must state both C (firmware) and SV (testbench) parts")
         return self._verdict(issues, cases=cases)
 
 
@@ -367,6 +434,7 @@ class UvmCaseWriteChecker(_UvmChecker):
             hits = find_placeholders(text)
             if hits:
                 issues.append(f"{rel}: placeholder text {', '.join(sorted(set(hits)))}")
+        issues.extend(_firmware_issues(root, load_profile(root), sv_files))
         return self._verdict(issues, tests=sorted({path.stem for path in sv_files}))
 
 

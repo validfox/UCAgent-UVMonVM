@@ -23,6 +23,8 @@ MANIFEST_REL = ".ucagent/uvmonvm_protected.json"
 _IMMUTABLE_FILES = (
     "digital/project.cshrc",
     "digital/dv/sim.setup",
+    # User-owned project profile (SoC / processor / firmware / C-SV interaction facts).
+    "digital/dv/uvmonvm_project.yaml",
 )
 # Trees whose existing files must stay byte-identical.
 _IMMUTABLE_TREES = (
