@@ -68,5 +68,18 @@ SETUPTOOLS_SCM_PRETEND_VERSION_FOR_UCAGENT=2.0.0 python -m build --outdir dist
 - `.github/workflows/uvmonvm-ci.yml`：`uvmonvm-tests`（ubuntu 3.11/3.12）、`windows-regression`（windows-latest 3.12）、`package-check`（build + 内容检查 + wheel 解压 `--validate-plugin`）。
 - `.github/workflows/unit-test.yml`：已删掉指向已移除 ToffeeUT 的 `toffee-ut` 作业；保留上游的框架测试作业。
 - 该 fork 无 release tag，所以 CI 里统一设 `SETUPTOOLS_SCM_PRETEND_VERSION_FOR_UCAGENT=2.0.0`。
+- **GitHub hosted runner 不需要 VM/mcuplus/VCS/gsim**：CI 只跑纯 pytest（远程部分用 fake ssh runner 与 `fixtures/receipts/*` 回执）和打包检查；真机回归（VM+gsim+覆盖率）仍只在 Windows 本机（§1–§2）。
+
+### 4.1 2027-01-02 CI 失败修复（4 个 job 全红 → 全绿）
+
+修复前每次 push 都全红，根因是仓库/工作流自身 3 个 bug，不是环境：
+
+| 根因 | 修复 |
+| --- | --- |
+| `sim_hello_world_latest_sim.log` 被 `.gitignore` 的 `*.log` 忽略、从未提交 → CI checkout 缺文件，53/54 个用例 `FileNotFoundError`（本地有文件所以全过） | `.gitignore` 加 `!ucagent/applications/UVMonVM/src/uvmonvm/fixtures/receipts/*.log` 并提交该 fixture（改完用 `git check-ignore -v <path>` + `git ls-files` 确认） |
+| `tests/test_plugin_import_boundaries.py` 用 `path.read_text()`（无 encoding），en-US runner 默认 cp1252 读含中文的 `plugin.py` 报 `UnicodeDecodeError` | 改为 `read_text(encoding="utf-8")` |
+| `package-check`：① 装了 build 工具却从未跑 `python -m build` → `dist/*.whl` 不存在；② 没装运行时依赖，解压 wheel 后 `python -m ucagent --validate-plugin uvmonvm` 缺依赖失败（且 `check=True` 吞了 stderr） | ① 加 `python -m build --outdir dist`；② 加 `pip install -e .` 提供依赖（`PYTHONPATH=<解压目录>` 仍优先 wheel）；校验断言 returncode 并打印 stderr；wheel 必需清单补 `hello_world_c_sv.md` 与 fixture 日志 |
+
+修复后实测 run `53244364944` 四个 job 全部 ✓（仅剩 Node20 deprecation 警告）。经验：多个 job 同时红先聚合 `FAILED ... - <原因>`，通常同一个被忽略的 fixture 是主因。
 
 > AI生成
