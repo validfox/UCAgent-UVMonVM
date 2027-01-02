@@ -5,6 +5,8 @@
   "tool_wallclock_overrides": {},
   "repeat_fail_threshold": 4,
   "stage_stall_minutes": 60,
+  "stage_deadlock_minutes": 15,
+  "stage_deadlock_progress_tools": ["UvmRun"],
   "task_quiet_minutes": 30,
   "alert_still_active_minutes": 30,
   "master_probe_timeout_seconds": 3,

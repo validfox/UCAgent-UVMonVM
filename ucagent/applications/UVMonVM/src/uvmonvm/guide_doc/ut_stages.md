@@ -22,7 +22,7 @@
 
 改 `digital/` 就是改共享项目，所以**既有文件一律只读**：
 
-- 不可修改/覆盖/删除：`digital/project.cshrc`、`digital/dv/sim.setup`、`digital/dv/script/**`、`digital/dv/uvc/_template/**`、既有 UVC（如 `uvc/mcuplus_uart_uvc/**`、`uvc/mcuplus_swd_uvc/**`）、既有 tests（`tests/hello_world`、`uart_capture_test`、`uart_trial_test`、`swd_test`）、`digital/dv/env/**`、`digital/dv/tb/**`、`digital/dv/cortexm0/**`、`digital/dv/regr/` 下所有既有 `.lst`（含 `ai.lst` 和项目提供的参考/示例列表，**不假定具体文件名**；preflight 的 sha256 基线自动保护它们）。
+- 不可修改/覆盖/删除：`digital/project.cshrc`、`digital/dv/sim.setup`、`digital/dv/script/**`、`digital/dv/uvc/_template/**`、既有 UVC（如 `uvc/mcuplus_uart_uvc/**`、`uvc/mcuplus_swd_uvc/**`）、既有 tests（`tests/hello_world`、`uart_capture_test`、`uart_trial_test`、`swd_test`）、`digital/dv/env/**`、`digital/dv/tb/**`、`digital/dv/cortexm0/**`、`digital/dv/regr/` 下所有既有 `.lst`（含 `ai.lst` 和项目提供的参考/示例列表，**不假定具体文件名**；preflight 的 sha256 基线自动保护它们）、`digital/dv/uvmonvm_project.yaml`（若存在）与 `digital/dv/coverage_waiver.yaml`（若存在）；这两个覆盖率配置文件即使不存在也**不得由 agent 创建**（只能由项目方配置）。
   - 工具层：已写入 `un_write_dirs`（对这些路径的 Edit/Replace/Delete 会被拒）。
   - 门禁层：`preflight` 把基线 sha256 记到 `.ucagent/uvmonvm_protected.json`；之后任何阶段 Checker 都会比对，改了/删了就 FAIL（`protected file was modified/missing`）。
 - 只能**追加**行：`digital/dv/etc/env.f`、`digital/dv/etc/tb.f`（原有行丢失会 FAIL：`lost existing entries`）。
@@ -182,7 +182,10 @@ uart_stress_test        : default=10   # 压力/稳定性/随机/长时
 ## 回执与判定（唯一数字来源）
 
 - 通过判定：`status == "pass"`（`warn`/`error` 不算过）且 `compile_ok=true`、`sim_done=true`；并从 `latest_sim.log` 核对 `UVM_ERROR=0`、`UVM_FATAL=0`、出现 `TEST_DONE`/`test_done`。
-- 覆盖率达标：`coverage.enabled=true` 且 `coverage.overall_percent(SCORE) >= 100`（**硬门槛**；未达标如实记录，不要伪造数字，不要自行 waive——waiver/exclude 机制暂为 TODO）。
+- 覆盖率达标：`coverage.enabled=true` 且 `coverage.overall_percent(SCORE) >= 目标值`。目标默认 100；项目可在 `digital/dv/uvmonvm_project.yaml` 配置：
+  - `coverage.target: <0-100>`：把目标调低（如 80），达标线随之变化（preflight 时读取，在 journal 记录）。
+  - `coverage.waiver_file: <路径>`（默认 `digital/dv/coverage_waiver.yaml`）：项目方提供的**已批准 waiver**，内容须为 YAML mapping：`approved: true`、`reason: <豁免理由>`、`gap: <可接受的最低覆盖>`（coverage >= gap 即放行）。放行时 Checker 在回执校验结果里标注 `waiver`，agent 在 `coverage_review.md` 引用其批准信息。
+  - 这两个文件都是**项目只读资产**：agent 不得创建/修改；两者都没有时未达标就如实记录缺口，等待用户处理，不要兜圈重试。
 - **指纹 stale 强校验**：回执目录里的 `receipt.json` 必须存在且 `input_fingerprint` 与当前源码（RTL + dv 验证代码，经 `sim.setup`/`project.cshrc`）一致；**改了任何 RTL/dv 文件后必须重跑 UvmRun**，否则 Checker 报 “stale receipt … rerun UvmRun”。
 - 不手改回执。
 
@@ -199,13 +202,13 @@ uart_stress_test        : default=10   # 压力/稳定性/随机/长时
 | 7 | case_plan | `{OUT}/test_plan.md` | `UvmCasePlanChecker`：`## 用例清单` 有 TC-*；SoC 项目另要求 `## C/SV 分工` 覆盖全部 TC 并写明 C 与 SV 侧 |
 | 8 | case_write | `digital/dv/tests/<t>/<t>.sv`（SoC 可带 `src_mcu0/main.c`）+ `digital/dv/regr/ai_<时间戳>.lst`（全量覆盖，逐行差异化 repeat） | `UvmCaseWriteChecker`：非空、有 class、无占位；SoC 项目 SV 用握手 API 时必须有同目录 `src_mcu0/main.c`（非空/无占位）；新列表覆盖全部既有+新增 test 且不低于既有参考列表 repeat |
 | 9 | case_run | `{OUT}/receipts/case_run/` | `UvmCaseRunChecker`：回归回执合法、pass、指纹一致；`UvmRegrListChecker`：新列表 `ai_<时间戳>.lst` 覆盖 test_plan 全部 test 与项目全部既有+新增 test（group=default、repeat≥1、不低于参考列表 repeat） |
-| 10 | coverage_closure | `{OUT}/coverage_review.md` + `{OUT}/receipts/coverage/` | `UvmCoverageChecker`：overall_percent(SCORE)≥100、指纹一致，文档重述该数值 |
-| 11 | final_regression | `{OUT}/receipts/final_regression/` | `UvmFinalRegressionChecker`：pass、覆盖达标、指纹一致 |
+| 10 | coverage_closure | `{OUT}/coverage_review.md` + `{OUT}/receipts/coverage/` | `UvmCoverageChecker`：overall_percent(SCORE)≥目标（默认 100，项目可配 coverage.target / coverage_waiver）、指纹一致，文档重述该数值 |
+| 11 | final_regression | `{OUT}/receipts/final_regression/` | `UvmFinalRegressionChecker`：pass、覆盖达标（同上目标/waiver 规则）、指纹一致 |
 | 12 | delivery | `{OUT}/delivery_report.md` | `UvmDeliveryChecker`：`## 结论`、数字与最终回执一致、指纹一致 |
 
 ## 待办 / 限制
 
-- **waiver / exclude 机制 = TODO**：覆盖率未达 100 时如何豁免（VCS vdCov/urg 风格 exclude 文件，或文档级 waiver + human check）后续阶段再定；目前硬门槛未达标就如实记录为未达标。
+- **覆盖率可控出口（2027-01-02 落地）**：`coverage.target`（项目可配目标）与 `coverage_waiver.yaml`（项目批准的豁免，`approved/reason/gap`）见「回执与判定」一节；agent 无权创建/修改这两个文件。
 - `tests[]` 可能按完成顺序排列（gsim 现状），仅 warning。
 - 新用例列表命名：`ai_<时间戳>.lst`（如 `ai_20261231_1600.lst`），group 用 `default`，必须全量覆盖所有 test，每个 test 的 repeat 可不同（按性质取值，且不低于项目既有参考列表）。
 - `UvmRun` 远端依赖 Web `/remote/` 页的配置（`~/.ucagent/remote.json`）。

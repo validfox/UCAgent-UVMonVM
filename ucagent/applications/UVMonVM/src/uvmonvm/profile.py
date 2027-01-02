@@ -20,6 +20,8 @@ PROFILE_REL = "digital/dv/uvmonvm_project.yaml"
 DEFAULT_INTERACTION_DOC = "inputs/uvm_c_interaction.md"
 # Headings the interaction contract document must contain (checked at preflight for SoC projects).
 INTERACTION_HEADINGS = ("## 固件与构建", "## C-SV 交互", "## 分工规则")
+# Optional project-owned waiver file for the coverage hard gate (approved by the project, not the agent).
+DEFAULT_COVERAGE_WAIVER = "digital/dv/coverage_waiver.yaml"
 
 # Defaults for projects that follow the mcuplus-style C/SV handshake; a profile may override them.
 DEFAULT_C_API = ("wait4tb", "sync2tb", "info")
@@ -47,6 +49,8 @@ class ProjectProfile:
     c_api: List[str] = field(default_factory=list)
     sv_api: List[str] = field(default_factory=list)
     reference_tests: List[str] = field(default_factory=list)
+    coverage_target: Optional[float] = None   # project-configured coverage goal (None = workflow default)
+    coverage_waiver: str = ""                 # waiver file path ("" = default location, still optional)
     errors: List[str] = field(default_factory=list)
 
     @property
@@ -173,6 +177,19 @@ def _from_file(root: Path, path: Path) -> ProjectProfile:
     profile.c_api = _str_list(uvm_c.get("c_api")) if "c_api" in uvm_c else list(DEFAULT_C_API)
     profile.sv_api = _str_list(uvm_c.get("sv_api")) if "sv_api" in uvm_c else list(DEFAULT_SV_API)
     profile.reference_tests = _str_list(uvm_c.get("reference_tests"))
+    coverage = data.get("coverage") if isinstance(data.get("coverage"), dict) else {}
+    if "target" in coverage:
+        try:
+            goal = float(coverage.get("target"))
+            if not 0 <= goal <= 100:
+                raise ValueError(goal)
+            profile.coverage_target = goal
+        except (TypeError, ValueError):
+            profile.errors.append(
+                f"{PROFILE_REL}: coverage.target must be a number in [0, 100] (got {coverage.get('target')!r})"
+            )
+    waiver = str(coverage.get("waiver_file") or "").strip().replace("\\", "/").lstrip("/")
+    profile.coverage_waiver = waiver
     return profile
 
 

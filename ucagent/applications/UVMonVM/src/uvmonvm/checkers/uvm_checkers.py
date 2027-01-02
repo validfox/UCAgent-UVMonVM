@@ -10,7 +10,9 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
+
+import yaml
 
 from ucagent import Checker, remote_input_fingerprint
 
@@ -23,7 +25,7 @@ from ..wrapper.result import (
 )
 from .common import check_doc, find_ids, find_placeholders, read_text
 from .. import protection
-from ..profile import INTERACTION_HEADINGS, ProjectProfile, load_profile
+from ..profile import DEFAULT_COVERAGE_WAIVER, INTERACTION_HEADINGS, ProjectProfile, load_profile
 
 DEFAULT_OUTPUT = "ai-docs"
 DEFAULT_TARGET = 100.0
@@ -691,6 +693,39 @@ class UvmCaseRunChecker(_ReceiptChecker):
         return self._verdict(issues, receipt=self.receipt)
 
 
+def _coverage_waiver(root: Path, waiver_rel: str, percent: float) -> Tuple[Optional[Dict[str, Any]], str]:
+    """Validate the project-owned coverage waiver file.
+
+    Returns ``(waiver_info, "")`` when the project approved a waiver covering ``percent``,
+    or ``(None, reason)`` when there is no waiver or the file is invalid/incomplete.
+    The waiver file is written by the project (never by the agent) and must contain
+    ``approved: true``, a non-empty ``reason`` and a ``gap`` floor the coverage meets.
+    """
+    rel = (waiver_rel or "").strip() or DEFAULT_COVERAGE_WAIVER
+    path = root / rel
+    if not path.is_file():
+        return None, f"no waiver file ({rel} not found)"
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError) as error:
+        return None, f"{rel}: cannot parse YAML ({error})"
+    if not isinstance(data, dict) or data.get("approved") is not True:
+        return None, f"{rel}: waiver must be a mapping with approved: true (project-approved only)"
+    reason = str(data.get("reason") or "").strip()
+    if not reason:
+        return None, f"{rel}: waiver.reason must not be empty"
+    try:
+        gap = float(data.get("gap"))
+        if not 0 <= gap <= 100:
+            raise ValueError(gap)
+    except (TypeError, ValueError):
+        return None, f"{rel}: waiver.gap must be a number in [0, 100] (got {data.get('gap')!r})"
+    if percent < gap:
+        return None, f"{rel}: coverage {percent:.2f} is below the waived floor gap={gap:.2f}"
+    info = {"file": rel, "approved_by": str(data.get("approved_by") or ""), "reason": reason, "gap": gap}
+    return info, ""
+
+
 class UvmCoverageChecker(_ReceiptChecker):
     """coverage_closure: coverage receipt reaches the target and the review doc restates it."""
 
@@ -707,25 +742,34 @@ class UvmCoverageChecker(_ReceiptChecker):
         """Validate coverage receipt target and the review document restates it."""
         root = self._root()
         issues: List[str] = []
+        profile = load_profile(root)
+        target = profile.coverage_target if profile.coverage_target is not None else self.target
         review = self._review(self.receipt, issues)
         data = review.get("data") or {}
         percent = None
+        waiver: Optional[Dict[str, Any]] = None
         if data:
             if data.get("kind") != "regression":
                 issues.append(f"{self.receipt}: coverage receipt must be kind=regression")
             percent = coverage_percent(data)
             if percent is None:
                 issues.append(f"{self.receipt}: coverage.overall_percent is missing")
-            elif not coverage_met(data, self.target):
-                issues.append(
-                    f"{self.receipt}: coverage overall_percent(SCORE)={percent:.2f} < target {self.target:.2f}"
-                )
+            elif not coverage_met(data, target):
+                waiver, why = _coverage_waiver(root, profile.coverage_waiver, percent)
+                if waiver is None:
+                    issues.append(
+                        f"{self.receipt}: coverage overall_percent(SCORE)={percent:.2f} < target {target:.2f} "
+                        f"({why}; the project may lower coverage.target or approve {DEFAULT_COVERAGE_WAIVER} "
+                        "in digital/dv/uvmonvm_project.yaml)"
+                    )
         doc = self._doc("coverage_review.md")
         issues.extend(check_doc(root, doc, headings=("## 缺口",), min_chars=20))
         text = read_text(root / doc) or ""
         if percent is not None and f"{percent:.2f}" not in text:
             issues.append(f"{doc} does not restate the receipt coverage overall_percent ({percent:.2f})")
-        return self._verdict(issues, receipt=self.receipt, overall_percent=percent)
+        return self._verdict(
+            issues, receipt=self.receipt, overall_percent=percent, target=target, waiver=waiver,
+        )
 
 
 class UvmFinalRegressionChecker(_ReceiptChecker):
@@ -743,8 +787,12 @@ class UvmFinalRegressionChecker(_ReceiptChecker):
     def do_check(self, is_complete: bool = False, **kwargs) -> tuple:
         """Validate the final regression passes and reaches the coverage target."""
         issues: List[str] = []
+        root = self._root()
+        profile = load_profile(root)
+        target = profile.coverage_target if profile.coverage_target is not None else self.target
         review = self._review(self.receipt, issues)
         data = review.get("data") or {}
+        waiver: Optional[Dict[str, Any]] = None
         if data:
             if data.get("kind") != "regression":
                 issues.append(f"{self.receipt}: final regression receipt must be kind=regression")
@@ -753,11 +801,18 @@ class UvmFinalRegressionChecker(_ReceiptChecker):
             tests = data.get("tests") if isinstance(data.get("tests"), list) else []
             if not tests:
                 issues.append(f"{self.receipt}: tests[] must not be empty")
-            if not coverage_met(data, self.target):
-                issues.append(
-                    f"{self.receipt}: coverage not reached (overall_percent(SCORE)={coverage_percent(data)!r}, target {self.target:.2f})"
-                )
-        return self._verdict(issues, receipt=self.receipt)
+            if not coverage_met(data, target):
+                percent = coverage_percent(data)
+                if percent is not None:
+                    waiver, why = _coverage_waiver(root, profile.coverage_waiver, percent)
+                else:
+                    waiver, why = None, "coverage.overall_percent is missing"
+                if waiver is None:
+                    issues.append(
+                        f"{self.receipt}: coverage not reached (overall_percent(SCORE)={coverage_percent(data)!r}, "
+                        f"target {target:.2f}; {why})"
+                    )
+        return self._verdict(issues, receipt=self.receipt, target=target, waiver=waiver)
 
 
 class UvmDeliveryChecker(_UvmChecker):

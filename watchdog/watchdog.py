@@ -9,6 +9,7 @@
   4. JOURNAL_LOOP     连续多次写入相同阶段日志（无进展的兜圈）
   5. STAGE_REGRESSION 工作流阶段回退
   5. STAGE_STALL      阶段长期校验失败不前进
+  5b. STAGE_DEADLOCK  阶段校验失败且久无实质工具调用（疑似门槛死结，需人工介入）
   7. RECEIPTS_JUNK    ai-docs/receipts 出现允许清单外的垃圾文件
   8. TASK_QUIET       任务标记 running 但 transcript/进程日志全部沉寂（疑似猝死）
   9. MASTER_DOWN      Master HTTP 不可达但仍有 running 任务
@@ -49,6 +50,8 @@ CONFIG_DEFAULTS = {
     "repeat_fail_threshold": 4,        # 同签名连续失败次数阈值
     "journal_loop_threshold": 4,       # 连续写入相同阶段日志次数阈值
     "stage_stall_minutes": 60,         # 阶段校验失败停滞阈值
+    "stage_deadlock_minutes": 15,      # 阶段校验失败且无实质工具调用的死结判定阈值
+    "stage_deadlock_progress_tools": ["UvmRun"],  # 视为"实质推进"的工具名（前缀匹配，不区分大小写）
     "task_quiet_minutes": 30,          # running 任务全日志沉寂阈值
     "alert_still_active_minutes": 30,  # 持续告警的重复上报间隔
     "master_probe_timeout_seconds": 3,
@@ -397,6 +400,31 @@ class Watchdog:
                         "detail": (f"阶段 {idx} 校验失败已停滞 {fmt_age(age)} 未前进。"),
                         "evidence": f"last_validation.json @ {ws_dir}",
                     })
+                # 5b. 校验死结：阶段失败已久，且最近没有实质工具调用（如 UvmRun）——
+                #     agent 在"写审查文档/写 journal"的层面兜圈，门槛靠它自己走不出去。
+                dl_limit = float(self.cfg["stage_deadlock_minutes"])
+                if age > dl_limit and transcript is not None:
+                    progress = tuple(str(n).lower() for n in self.cfg["stage_deadlock_progress_tools"])
+                    last_progress = None
+                    for c in transcript.get("calls") or []:
+                        if getattr(c, "name", "") and c.name.lower().startswith(progress):
+                            last_progress = c
+                    desc = None
+                    if last_progress is None:
+                        since = age
+                        desc = "窗口内没有任何实质工具调用"
+                    else:
+                        since = (now_ts() - last_progress.start) / 60
+                        if since > dl_limit:
+                            desc = f"最后一次实质工具调用 {last_progress.name} 在 {fmt_age(since)} 前"
+                    if desc:
+                        alerts.append({
+                            "rule": "STAGE_DEADLOCK", "level": "ALARM",
+                            "detail": (f"阶段 {idx} 校验失败已停滞 {fmt_age(age)}，且 {desc}——"
+                                       "疑似校验死结（门槛无法通过且 agent 无可行动作），需要人工介入："
+                                       "调整覆盖率目标/审批 coverage_waiver、修改设计或放宽规则。"),
+                            "evidence": f"last_validation.json @ {ws_dir} transcript={newest}",
+                        })
 
         # 4. 回执垃圾
         if ws_dir:

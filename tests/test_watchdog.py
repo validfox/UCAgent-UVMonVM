@@ -187,6 +187,32 @@ def test_stage_stall(tmp_path):
     assert "STAGE_STALL" in [a["rule"] for a in alerts]
 
 
+def test_stage_deadlock_alerts_without_progress_tool(tmp_path):
+    """阶段失败 30m、窗口内只有 journal 写入 → STAGE_DEADLOCK（ALARM）。"""
+    ws = make_ws(tmp_path, {"stage_index": 1, "passed": False, "time": NOW - 1800})
+    write_transcript(tmp_path / "executions", CLIENT, [
+        call_block("SetCurrentStageJournal", t=NOW - 1500),
+        result_block("ok", t=NOW - 1490),
+    ])
+    w = make_watchdog(tmp_path, {"stage_deadlock_minutes": 15, "stage_stall_minutes": 60})
+    _, alerts = w.check_task("task-t", entry_for(ws))
+    rules = [a["rule"] for a in alerts]
+    assert "STAGE_DEADLOCK" in rules
+    assert alerts[rules.index("STAGE_DEADLOCK")]["level"] == "ALARM"
+    assert "人工介入" in alerts[rules.index("STAGE_DEADLOCK")]["detail"]
+
+
+def test_stage_deadlock_skipped_with_recent_uvmrun(tmp_path):
+    """阶段失败 30m 但 2m 前刚跑过 UvmRun（长仿真合法在飞）→ 不报死结。"""
+    ws = make_ws(tmp_path, {"stage_index": 1, "passed": False, "time": NOW - 1800})
+    write_transcript(tmp_path / "executions", CLIENT, [
+        call_block("UvmRun", t=NOW - 120),
+    ])
+    w = make_watchdog(tmp_path, {"stage_deadlock_minutes": 15, "stage_stall_minutes": 60})
+    _, alerts = w.check_task("task-t", entry_for(ws))
+    assert "STAGE_DEADLOCK" not in [a["rule"] for a in alerts]
+
+
 def test_receipts_junk(tmp_path):
     ws = make_ws(tmp_path)
     rc = ws / ".ucagent" / "runtime_config.json"

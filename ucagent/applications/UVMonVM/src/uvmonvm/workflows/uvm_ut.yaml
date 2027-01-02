@@ -75,7 +75,7 @@ mission:
 
       严格遵守：① 所有通过/失败/覆盖率数字只来自 gsim 的 result.json 回执与 latest_sim.log，不得编造或改写；
       ② 通过 = result.json status 为 pass（WARN 不算过）+ compile_ok/sim_done 为 true + 日志 UVM_ERROR=0、UVM_FATAL=0、test_done；
-      ③ 覆盖率达标 = coverage.overall_percent(SCORE) >= 100（硬门槛；未达标如实记录，不伪造、不擅自 waive）；
+      ③ 覆盖率达标 = coverage.overall_percent(SCORE) >= 目标值（目标默认 100；项目可在 digital/dv/uvmonvm_project.yaml 的 coverage.target 配置更低目标，preflight 时读取并在 journal 记录）。未达标的合法出口只有项目侧配置：项目在 uvmonvm_project.yaml 的 coverage.waiver_file（默认 digital/dv/coverage_waiver.yaml）提供已批准 waiver（approved: true + reason + gap）时 Checker 自动放行并在回执标注 waiver。**你自己不得创建/修改 uvmonvm_project.yaml 与 coverage_waiver.yaml**（两者都是项目只读资产）；两者都没有时不要伪造数字、不要自行 waive，如实记录缺口并在 coverage_review.md 说明，等待用户处理；
       ④ 不改 RTL、不手改回执，回执由 UvmRun 归档到 {OUT}/receipts/<name>/（compile/smoke/case_run/coverage/final_regression，同名覆盖）；
       ⑤ 回执的 input_fingerprint 必须与当前源码一致（改过任何 RTL/dv 文件后要重跑 UvmRun，否则 Checker 判 stale）；
       ⑥ 新写的 test 必须登记到 digital/dv/regr/ 下的新列表文件 ai_<时间戳>.lst（文件名自起，如 ai_20261231_1600.lst；**直接放在 digital/dv/regr/ 目录，禁止建 ai_<时间戳>/ 之类的子目录**）；**新列表必须全量覆盖项目全部 test（digital/dv/tests/ 下所有“目录名=文件名=类名”的既有 + 本轮新增 test，不是只写本轮新增的 1 行）**；每行 `[testname] : default=N`（N>=1，testname 是**不含任何路径的纯标识符**，如 `uart_smoke_top_test : default=1`，禁止 `new_tests/uart_smoke_top_test`）；**不同 test 的 N 可以不同，按测试性质决定：冒烟/基线 1、功能/接口 2、压力/稳定性/随机/长时 >=10**；若 digital/dv/regr/ 下已有参考列表（项目自带的任意 .lst，不假定文件名），先读取并沿用其分组与 repeat，且新列表的 default 次数不得低于参考值；group 统一用 default；回归/覆盖率/最终回归都用这个新列表；
@@ -104,7 +104,7 @@ stage:
   - 项目档案：读取 digital/dv/uvmonvm_project.yaml（若存在，只读）；不存在时按 sim.setup 的 PRE_SIM_CMD、dv/script/default_main.c、dv/tests/**/src_mcu*/main.c、script/makefile 的工具链判断是否为 SoC 项目及处理器类型（arm/riscv/无），写入 {OUT}/inputs/project_profile.yaml 并在 inputs_inventory.md 的“## 输入清单”记录 project_kind 与 processor。
   - 若为 SoC 项目（有处理器）：查看 {OUT}/inputs/uvm_c_interaction.md 是否已存在（用户提供则不要改）；不存在则按 guide_doc「带处理器的项目（SoC）」模板，先读 guide_doc/hello_world_c_sv.md（hello_world 的 C/SV 逐行解读、握手配对表、常见坑），再读参考测试（如 dv/tests/hello_world/hello_world.sv 与其 src_mcu0/main.c），写出 {OUT}/inputs/uvm_c_interaction.md，必须含 `## 固件与构建`、`## C-SV 交互`、`## 分工规则` 三节；同时清点既有 tests 的 src_mcu0/main.c（只读，不要改）。
   - 回归列表盘点：用 PathList 看 digital/dv/regr/ 下已有的 .lst（不假定文件名，例如 ai.lst 或项目提供的参考/示例列表）；若存在，用 ReadTextFile 读取其中每个 test 的分组与 repeat 次数，在 {OUT}/inputs_inventory.md 的“## 输入清单”里记一行“回归列表参考”，供 case_write 写新列表时沿用（新列表必须全量覆盖所有 test 且不低于参考次数）；这些既有 .lst 一律只读。
-  - 既有项目资产是只读的（本阶段 Checker 会把它们的 sha256 基线写入 .ucagent/uvmonvm_protected.json）：digital/project.cshrc、digital/dv/sim.setup、digital/dv/uvmonvm_project.yaml（若存在）、script/**、uvc/_template/**、既有 uvc/*_uvc、既有 tests（含 src_mcu0/*.c）、env/、tb/、cortexm0/、regr/ 下所有既有 .lst（含 ai.lst 与项目参考列表）之后不得修改/删除；env.f、tb.f 只能追加行；etc/ 下不得新增文件（除非项目本来有 models/）。
+  - 既有项目资产是只读的（本阶段 Checker 会把它们的 sha256 基线写入 .ucagent/uvmonvm_protected.json）：digital/project.cshrc、digital/dv/sim.setup、digital/dv/uvmonvm_project.yaml（若存在）、digital/dv/coverage_waiver.yaml（若存在）、script/**、uvc/_template/**、既有 uvc/*_uvc、既有 tests（含 src_mcu0/*.c）、env/、tb/、cortexm0/、regr/ 下所有既有 .lst（含 ai.lst 与项目参考列表）之后不得修改/删除；env.f、tb.f 只能追加行；etc/ 下不得新增文件（除非项目本来有 models/）；uvmonvm_project.yaml 与 coverage_waiver.yaml 即使不存在也不得由你创建（覆盖率目标/waiver 只能由项目方配置）。
   output_files:
   - '{OUT}/inputs_inventory.md'
   checker:
@@ -231,10 +231,10 @@ stage:
       regr_dir: digital/dv/regr
       group: default
 - name: coverage_closure
-  desc: 覆盖率闭环（overall_percent=100，硬门槛）
+  desc: 覆盖率闭环（overall_percent >= 目标，默认 100）
   task:
   - 用 UvmRun(mode='regression', regr_list='ai_<时间戳>.lst', group='default', cov=True, receipt_name='coverage') 跑覆盖回归；读 {OUT}/receipts/coverage/result.json 的 coverage.overall_percent 与 metrics。
-  - 未达 overall_percent(SCORE)>=100 时分析缺口并补用例/换种子后重跑 UvmRun；仍无法达标就如实说明（不要伪造数字，不要自行 waive）。
+  - 未达目标（默认 100；项目在 uvmonvm_project.yaml 的 coverage.target 可配置）时分析缺口并补用例/换种子后重跑 UvmRun；项目已提供 coverage.waiver_file（默认 digital/dv/coverage_waiver.yaml，approved: true + reason + gap）时 Checker 会放行，你在 coverage_review.md 里引用其批准信息即可；没有项目侧出口就不要伪造数字、不要自行 waive，如实说明缺口并等待用户处理（不要为此兜圈重试）。
   - 在 {OUT}/coverage_review.md 的“## 缺口”写明缺口分析，并原样重述回执的 overall_percent 数值（保留两位小数）。
   output_files:
   - '{OUT}/coverage_review.md'
@@ -250,7 +250,7 @@ stage:
   desc: 最终全量回归
   task:
   - 用 UvmRun(mode='regression', regr_list='ai_<时间戳>.lst', group='default', cov=True, receipt_name='final_regression') 跑全量回归，回执在 {OUT}/receipts/final_regression/。
-  - 用 UvmResult 确认 status=pass、tests 非空、coverage 达标（overall_percent>=100）；回执指纹须与当前源码一致（改了任何文件要重跑 UvmRun）。
+  - 用 UvmResult 确认 status=pass、tests 非空、coverage 达标（overall_percent >= 目标，默认 100，项目可配置 coverage.target / coverage.waiver_file）；回执指纹须与当前源码一致（改了任何文件要重跑 UvmRun）。
   output_files:
   - '{OUT}/receipts/final_regression/result.json'
   checker:
@@ -263,7 +263,7 @@ stage:
 - name: delivery
   desc: 交付报告
   task:
-  - 在 {OUT}/delivery_report.md 写“## 结论”，汇总通过/未通过项；数字必须与 final_regression 回执一致（overall_percent 两位小数、pass/total）；未达标就如实写“未达标（overall_percent=xx.xx < 100），待用户 waiver/exclude”，不要改写回执。
+  - 在 {OUT}/delivery_report.md 写“## 结论”，汇总通过/未通过项；数字必须与 final_regression 回执一致（overall_percent 两位小数、pass/total）；未达目标就如实写“未达标（overall_percent=xx.xx < 目标值），待用户调整 coverage.target 或批准 coverage_waiver”，不要改写回执。
   output_files:
   - '{OUT}/delivery_report.md'
   checker:

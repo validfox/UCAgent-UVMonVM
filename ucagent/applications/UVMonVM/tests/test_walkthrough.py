@@ -132,6 +132,90 @@ def test_real_regression_fixture_below_target_is_rejected(tmp_path):
     assert "coverage not reached" in str(info)
 
 
+# ---- Coverage hard-gate controlled exits (2027-01-02): target & waiver ---------------------
+
+def _set_coverage(workspace: Path, percent: float) -> None:
+    """Set coverage numbers in both receipts and restate them in the review doc."""
+    for name in ("coverage", "final_regression"):
+        receipt = workspace / "ai-docs" / "receipts" / name / "result.json"
+        data = json.loads(receipt.read_text(encoding="utf-8"))
+        data["coverage"]["overall_percent"] = percent
+        data["coverage"]["metrics"]["score"] = percent
+        receipt.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    (workspace / "ai-docs" / "coverage_review.md").write_text(
+        "# 覆盖率复盘\n\n## 缺口\n"
+        f"- 回执 overall_percent(SCORE)={percent:.2f}。\n", encoding="utf-8")
+
+
+def test_coverage_target_from_profile_is_honoured(tmp_path):
+    """coverage.target in uvmonvm_project.yaml lowers the pass bar."""
+    workspace = build_valid_workspace(tmp_path / "ws")
+    (workspace / "digital" / "dv" / "uvmonvm_project.yaml").write_text(
+        "project_kind: rtl_only\ncoverage:\n  target: 40\n", encoding="utf-8")
+    _set_coverage(workspace, 46.25)
+    _refresh_fingerprints(workspace)
+    ok, info = _check_stage(workspace, "coverage_closure")
+    assert ok is True, info
+    ok, info = _check_stage(workspace, "final_regression")
+    assert ok is True, info
+
+
+def test_coverage_target_out_of_range_is_rejected(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    (workspace / "digital" / "dv" / "uvmonvm_project.yaml").write_text(
+        "project_kind: rtl_only\ncoverage:\n  target: 140\n", encoding="utf-8")
+    _set_coverage(workspace, 46.25)
+    ok, info = _check_stage(workspace, "coverage_closure")
+    assert ok is False
+    assert "coverage.target" in str(info)
+
+
+def test_coverage_waiver_allows_below_default_target(tmp_path):
+    """A project-approved waiver file lets coverage 85 pass the default 100 target."""
+    workspace = build_valid_workspace(tmp_path / "ws")
+    _set_coverage(workspace, 85.0)
+    (workspace / "digital" / "dv" / "coverage_waiver.yaml").write_text(
+        "approved: true\napproved_by: design_lead\nreason: toggle gaps on unused pads\n"
+        "gap: 80\n", encoding="utf-8")
+    _refresh_fingerprints(workspace)
+    ok, info = _check_stage(workspace, "coverage_closure")
+    assert ok is True, info
+    assert "toggle gaps" in str(info)
+    ok, info = _check_stage(workspace, "final_regression")
+    assert ok is True, info
+
+
+def test_coverage_waiver_missing_approval_is_rejected(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    _set_coverage(workspace, 85.0)
+    (workspace / "digital" / "dv" / "coverage_waiver.yaml").write_text(
+        "approved: false\nreason: draft\ngap: 80\n", encoding="utf-8")
+    ok, info = _check_stage(workspace, "coverage_closure")
+    assert ok is False
+    assert "approved: true" in str(info)
+
+
+def test_coverage_waiver_gap_below_percent_is_rejected(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    _set_coverage(workspace, 62.5)
+    (workspace / "digital" / "dv" / "coverage_waiver.yaml").write_text(
+        "approved: true\nreason: legacy\ngap: 80\n", encoding="utf-8")
+    ok, info = _check_stage(workspace, "coverage_closure")
+    assert ok is False
+    assert "below the waived floor" in str(info)
+
+
+def test_coverage_without_exit_still_blocks_with_hint(tmp_path):
+    """No configured exit: the failure message points at the project-side options."""
+    workspace = build_valid_workspace(tmp_path / "ws")
+    _set_coverage(workspace, 85.0)
+    ok, info = _check_stage(workspace, "coverage_closure")
+    assert ok is False
+    assert "no waiver file" in str(info)
+    assert "coverage.target" in str(info)
+
+
+
 def test_template_token_leftover_is_rejected(tmp_path):
     workspace = build_valid_workspace(tmp_path / "ws")
     package = workspace / "digital" / "dv" / "uvc" / "uart_uvc" / "uart_package.sv"
