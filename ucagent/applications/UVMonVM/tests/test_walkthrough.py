@@ -379,6 +379,80 @@ def test_regression_list_path_prefixed_testname_is_rejected(tmp_path):
         assert "test name must not contain a path prefix" in str(info)
 
 
+# ---- Full-coverage regression list & differentiated repeat (2027-01-02, example.lst) ------------
+
+def _add_case(workspace: Path, name: str, subdir: str = "") -> None:
+    case = workspace / "digital" / "dv" / "tests" / subdir / name / f"{name}.sv"
+    case.parent.mkdir(parents=True, exist_ok=True)
+    case.write_text(f"class {name} extends uvm_test;\nendclass\n", encoding="utf-8")
+
+
+def test_new_regression_list_must_cover_all_existing_and_new_tests(tmp_path):
+    """A list with only this round's test is not enough: list every existing + new test."""
+    workspace = build_valid_workspace(tmp_path / "ws")
+    _add_case(workspace, "uart_stress_test", "uart")
+    _refresh_fingerprints(workspace)
+    for stage in ("case_write", "case_run"):
+        ok, info = _check_stage(workspace, stage)
+        assert ok is False, (stage, info)
+        assert "must cover ALL existing + new tests" in str(info)
+        assert "uart_stress_test" in str(info)
+
+
+def test_new_regression_list_differentiated_repeats_pass(tmp_path):
+    """Per-test default=N (1/2/10) is valid and covers all tests."""
+    workspace = build_valid_workspace(tmp_path / "ws")
+    _add_case(workspace, "uart_smoke_top_test", "uart")
+    _add_case(workspace, "uart_stress_test", "uart")
+    (workspace / "digital" / "dv" / "regr" / "ai_20261231_1200.lst").write_text(
+        "hello_world : default=1\n"
+        "uart_smoke_top_test : default=2\n"
+        "uart_stress_test : default=10\n", encoding="utf-8")
+    _refresh_fingerprints(workspace)
+    for stage in ("case_write", "case_run"):
+        ok, info = _check_stage(workspace, stage)
+        assert ok is True, (stage, info)
+
+
+def test_reference_lst_repeat_floor_is_enforced_without_fixed_filename(tmp_path):
+    """Any pre-existing .lst (not just 'example.lst') sets a repeat floor for its tests."""
+    workspace = build_valid_workspace(tmp_path / "ws")
+    (workspace / "digital" / "dv" / "regr" / "project_reference.lst").write_text(
+        "hello_world : default=5\n", encoding="utf-8")
+    lst = workspace / "digital" / "dv" / "regr" / "ai_20261231_1200.lst"
+    lst.write_text("hello_world : default=1\n", encoding="utf-8")
+    ok, info = _check_stage(workspace, "case_run")
+    assert ok is False
+    assert "reduced repeat below reference list" in str(info)
+    lst.write_text("hello_world : default=10\n", encoding="utf-8")
+    ok, info = _check_stage(workspace, "case_run")
+    assert ok is True, info
+
+
+def test_reference_lst_source_line_is_followed(tmp_path):
+    """A reference list's 'source:' include also contributes repeat floors."""
+    workspace = build_valid_workspace(tmp_path / "ws")
+    regr = workspace / "digital" / "dv" / "regr"
+    (regr / "project_reference.lst").write_text("source: stress_repeats.lst\n", encoding="utf-8")
+    (regr / "stress_repeats.lst").write_text("hello_world : default=4\n", encoding="utf-8")
+    (regr / "ai_20261231_1200.lst").write_text("hello_world : default=1\n", encoding="utf-8")
+    ok, info = _check_stage(workspace, "case_run")
+    assert ok is False
+    assert "reduced repeat below reference list" in str(info)
+
+
+def test_existing_reference_lst_is_protected_after_preflight(tmp_path):
+    """Project-provided reference lists are protected by the preflight sha256 baseline."""
+    workspace = build_valid_workspace(tmp_path / "ws")
+    ref = workspace / "digital" / "dv" / "regr" / "example.lst"
+    ref.write_text("hello_world : default=3\n", encoding="utf-8")
+    _baseline(workspace)
+    ref.write_text("hello_world : default=1\n", encoding="utf-8")
+    ok, info = _check_stage(workspace, "case_write")
+    assert ok is False
+    assert "protected file was modified: digital/dv/regr/example.lst" in str(info)
+
+
 def _baseline(workspace: Path) -> None:
     """Run the preflight gate once so the protected-asset baseline is recorded."""
     ok, info = _check_stage(workspace, "preflight")

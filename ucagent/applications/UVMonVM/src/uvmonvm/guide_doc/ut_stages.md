@@ -22,7 +22,7 @@
 
 改 `digital/` 就是改共享项目，所以**既有文件一律只读**：
 
-- 不可修改/覆盖/删除：`digital/project.cshrc`、`digital/dv/sim.setup`、`digital/dv/script/**`、`digital/dv/uvc/_template/**`、既有 UVC（如 `uvc/mcuplus_uart_uvc/**`、`uvc/mcuplus_swd_uvc/**`）、既有 tests（`tests/hello_world`、`uart_capture_test`、`uart_trial_test`、`swd_test`）、`digital/dv/env/**`、`digital/dv/tb/**`、`digital/dv/cortexm0/**`、`digital/dv/regr/ai.lst`。
+- 不可修改/覆盖/删除：`digital/project.cshrc`、`digital/dv/sim.setup`、`digital/dv/script/**`、`digital/dv/uvc/_template/**`、既有 UVC（如 `uvc/mcuplus_uart_uvc/**`、`uvc/mcuplus_swd_uvc/**`）、既有 tests（`tests/hello_world`、`uart_capture_test`、`uart_trial_test`、`swd_test`）、`digital/dv/env/**`、`digital/dv/tb/**`、`digital/dv/cortexm0/**`、`digital/dv/regr/` 下所有既有 `.lst`（含 `ai.lst` 和项目提供的参考/示例列表，**不假定具体文件名**；preflight 的 sha256 基线自动保护它们）。
   - 工具层：已写入 `un_write_dirs`（对这些路径的 Edit/Replace/Delete 会被拒）。
   - 门禁层：`preflight` 把基线 sha256 记到 `.ucagent/uvmonvm_protected.json`；之后任何阶段 Checker 都会比对，改了/删了就 FAIL（`protected file was modified/missing`）。
 - 只能**追加**行：`digital/dv/etc/env.f`、`digital/dv/etc/tb.f`（原有行丢失会 FAIL：`lost existing entries`）。
@@ -148,10 +148,19 @@ SoC 项目的 `{OUT}/test_plan.md` 必须加一节，每个 TC 一行：
 
 ## 新用例的回归列表（case_write 之后，case_run 之前）
 
-- 本轮新写/修改的 test 必须登记到 `digital/dv/regr/` 下的**新列表文件** `ai_<时间戳>.lst`（文件名自起，如 `ai_20261231_1600.lst`；不要改已有的 `ai.lst` 等旧列表）。
-- 每行格式：`<test> : default=N`（N 为该 case 的重复次数，由你决定且 >= 1；group 统一用 `default`）。
+- 本轮新写/修改的 test 必须登记到 `digital/dv/regr/` 下的**新列表文件** `ai_<时间戳>.lst`（文件名自起，如 `ai_20261231_1600.lst`；不要改已有的 `ai.lst` 或项目提供的参考列表）。
+- **全量覆盖**：新列表必须列出项目**全部 test**（`digital/dv/tests/` 下所有既有 + 新增的“目录名=文件名=类名”用例），不是只写本轮新增的那 1 行。
+- **逐行差异化 repeat**：每行格式 `<test> : default=N`（`test` 是不含路径的纯标识符，N >= 1 整数，group 统一用 `default`）。**同一个列表里不同 test 可以写不同的 N**，gsim `f_gen_regr_list` 会逐行累加 `default=N`，`UvmRun` 回归不带 `-repeat`，因此每行次数精确生效。建议按测试性质取值（不依赖任何项目是否提供示例列表）：
+
+```
+hello_world             : default=1    # 冒烟/基线
+uart_smoke_top_test     : default=2    # 功能/接口
+uart_stress_test        : default=10   # 压力/稳定性/随机/长时
+```
+
+- **参考既有列表（可选，不假定文件名）**：preflight 扫描 `digital/dv/regr/*.lst`；若项目提供了参考列表（如 `ai.lst`、`example.lst` 或任何其它名字），读取其分组与 repeat 习惯，新列表对同一 test 的 `default` 次数**不得低于**参考值（可以更高）；若项目没有任何参考列表，则按上面的通用准则决定。
 - 之后 `UvmRun(mode='regression', regr_list='ai_<时间戳>.lst', group='default', cov=True, receipt_name=...)` 用这个新列表跑回归/覆盖/最终回归。
-- 门禁 `UvmRegrListChecker`（挂在 `case_run`）：`{OUT}/test_plan.md` 里 `- TC-n <test>` 的每个 test 都必须在新的 `ai_<时间戳>.lst` 里出现、带 `default` 组、repeat >= 1，且 `digital/dv/tests/**/<test>.sv` 存在。
+- 门禁：`UvmCaseWriteChecker`（`case_write`）与 `UvmRegrListChecker`（`case_run`）都会校验新列表的语法、全量覆盖所有既有+新增 test、不低于参考列表的 repeat；`UvmRegrListChecker` 另外要求 `{OUT}/test_plan.md` 里 `- TC-n <test>` 的每个 test 都在新列表中、带 `default` 组、repeat >= 1，且 `digital/dv/tests/**/<test>/<test>.sv` 存在。
 
 ## 工具
 
@@ -188,8 +197,8 @@ SoC 项目的 `{OUT}/test_plan.md` 必须加一节，每个 TC 一行：
 | 5 | compile | `{OUT}/receipts/compile/` | `UvmCompileChecker`：回执合法 + 指纹一致 + `compile_ok=true` |
 | 6 | smoke | `{OUT}/receipts/smoke/` | `UvmSmokeChecker`：pass/compile_ok/sim_done/UVM_ERROR=FATAL=0/test_done + 指纹一致 |
 | 7 | case_plan | `{OUT}/test_plan.md` | `UvmCasePlanChecker`：`## 用例清单` 有 TC-*；SoC 项目另要求 `## C/SV 分工` 覆盖全部 TC 并写明 C 与 SV 侧 |
-| 8 | case_write | `digital/dv/tests/<t>/<t>.sv`（SoC 可带 `src_mcu0/main.c`）+ `digital/dv/regr/ai_<时间戳>.lst` | `UvmCaseWriteChecker`：非空、有 class、无占位；SoC 项目 SV 用握手 API 时必须有同目录 `src_mcu0/main.c`（非空/无占位） |
-| 9 | case_run | `{OUT}/receipts/case_run/` | `UvmCaseRunChecker`：回归回执合法、pass、指纹一致；`UvmRegrListChecker`：新列表 `ai_<时间戳>.lst` 覆盖 test_plan 全部 test（group=default、repeat≥1） |
+| 8 | case_write | `digital/dv/tests/<t>/<t>.sv`（SoC 可带 `src_mcu0/main.c`）+ `digital/dv/regr/ai_<时间戳>.lst`（全量覆盖，逐行差异化 repeat） | `UvmCaseWriteChecker`：非空、有 class、无占位；SoC 项目 SV 用握手 API 时必须有同目录 `src_mcu0/main.c`（非空/无占位）；新列表覆盖全部既有+新增 test 且不低于既有参考列表 repeat |
+| 9 | case_run | `{OUT}/receipts/case_run/` | `UvmCaseRunChecker`：回归回执合法、pass、指纹一致；`UvmRegrListChecker`：新列表 `ai_<时间戳>.lst` 覆盖 test_plan 全部 test 与项目全部既有+新增 test（group=default、repeat≥1、不低于参考列表 repeat） |
 | 10 | coverage_closure | `{OUT}/coverage_review.md` + `{OUT}/receipts/coverage/` | `UvmCoverageChecker`：overall_percent(SCORE)≥100、指纹一致，文档重述该数值 |
 | 11 | final_regression | `{OUT}/receipts/final_regression/` | `UvmFinalRegressionChecker`：pass、覆盖达标、指纹一致 |
 | 12 | delivery | `{OUT}/delivery_report.md` | `UvmDeliveryChecker`：`## 结论`、数字与最终回执一致、指纹一致 |
@@ -198,7 +207,7 @@ SoC 项目的 `{OUT}/test_plan.md` 必须加一节，每个 TC 一行：
 
 - **waiver / exclude 机制 = TODO**：覆盖率未达 100 时如何豁免（VCS vdCov/urg 风格 exclude 文件，或文档级 waiver + human check）后续阶段再定；目前硬门槛未达标就如实记录为未达标。
 - `tests[]` 可能按完成顺序排列（gsim 现状），仅 warning。
-- 新用例列表命名：`ai_<时间戳>.lst`（如 `ai_20261231_1600.lst`），group 用 `default`，repeat 次数由 agent 决定。
+- 新用例列表命名：`ai_<时间戳>.lst`（如 `ai_20261231_1600.lst`），group 用 `default`，必须全量覆盖所有 test，每个 test 的 repeat 可不同（按性质取值，且不低于项目既有参考列表）。
 - `UvmRun` 远端依赖 Web `/remote/` 页的配置（`~/.ucagent/remote.json`）。
 
 > AI生成

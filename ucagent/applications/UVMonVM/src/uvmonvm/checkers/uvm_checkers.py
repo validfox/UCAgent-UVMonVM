@@ -143,6 +143,103 @@ def _regr_list_syntax_issues(root: Path, regr_dir: str = "digital/dv/regr") -> L
     return issues
 
 
+def _project_test_names(root: Path, tests_dir: str = "digital/dv/tests") -> List[str]:
+    """Every well-formed test name under dv/tests/<dirs>/<test>/<test>.sv (existing + new)."""
+    tests_root = root / tests_dir
+    if not tests_root.is_dir():
+        return []
+    return sorted({
+        path.stem for path in tests_root.rglob("*.sv")
+        if path.parent.name == path.stem
+    })
+
+
+def _parse_regr_repeats(text: str, group: str = "default") -> Dict[str, int]:
+    """Extract ``test -> repeat`` for one group from a gsim regression list."""
+    repeats: Dict[str, int] = {}
+    for raw in text.splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line or not line[0].isalnum() or line.count(":") != 1:
+            continue
+        name, _, groups = line.partition(":")
+        test = name.strip().split()
+        if not test or not _REGR_TEST_NAME.match(test[0]):
+            continue
+        for part in groups.split():
+            if not _REGR_GROUP_ITEM.match(part):
+                continue
+            group_name, _, repeat = part.partition("=")
+            if group_name == group:
+                repeats[test[0]] = max(repeats.get(test[0], 0), int(repeat))
+    return repeats
+
+
+def _regr_coverage_issues(
+    root: Path, regr_dir: str = "digital/dv/regr", group: str = "default",
+    list_pattern: str = r"^ai_[0-9][0-9_.-]*\.lst$",
+) -> List[str]:
+    """Full coverage + differentiated-repeat gate for the newly written ai_<time>.lst.
+
+    A) The new list must cover ALL existing + newly created tests (folder=file=class
+    under dv/tests), not only the test added in this round.
+    B) Every pre-existing .lst in regr_dir (``ai.lst`` or any project-provided
+    reference list -- no fixed filename assumed) is read-only reference: the new
+    list must not set a smaller repeat than the reference for the same test and
+    group.  Different tests may legitimately use different repeat counts.
+    """
+    issues: List[str] = []
+    regr_root = root / regr_dir
+    if not regr_root.is_dir():
+        return issues
+    pattern = re.compile(list_pattern)
+    all_lists = sorted(regr_root.glob("*.lst"))
+    new_lists = [path for path in all_lists if pattern.match(path.name)]
+    if not new_lists:
+        return issues  # missing-list issue is reported by UvmRegrListChecker
+
+    listed: Dict[str, int] = {}
+    for path in new_lists:
+        for test, repeat in _parse_regr_repeats(read_text(path) or "", group).items():
+            listed[test] = max(listed.get(test, 0), repeat)
+    missing = [test for test in _project_test_names(root) if test not in listed]
+    if missing:
+        issues.append(
+            f"new regression list must cover ALL existing + new tests under digital/dv/tests "
+            f"with group={group!r} and repeat >= 1 (not only the test added this round); "
+            f"missing: {', '.join(missing)}"
+        )
+
+    # Reference lists: any *.lst that is not a new ai_<time>.lst, plus one level of source:.
+    reference_lists = [path for path in all_lists if path not in new_lists]
+    seen = {path.name for path in reference_lists}
+    for path in list(reference_lists):
+        for raw in (read_text(path) or "").splitlines():
+            line = raw.strip()
+            if not line.startswith("source:"):
+                continue
+            for name in line.partition(":")[2].split():
+                candidate = regr_root / name
+                if candidate.is_file() and name not in seen:
+                    seen.add(name)
+                    reference_lists.append(candidate)
+    reference: Dict[str, int] = {}
+    for path in reference_lists:
+        for test, repeat in _parse_regr_repeats(read_text(path) or "", group).items():
+            reference[test] = max(reference.get(test, 0), repeat)
+    downgraded = [
+        f"{test} (reference={reference[test]}, new={listed[test]})"
+        for test in sorted(reference)
+        if test in listed and listed[test] < reference[test]
+    ]
+    if downgraded:
+        issues.append(
+            f"new regression list reduced repeat below reference list(s) in {regr_dir} "
+            "(existing project lists are read-only references; keep at least their repeat, "
+            "or higher; different tests may use different repeats): " + ", ".join(downgraded)
+        )
+    return issues
+
+
 def _uvm_test_class_names(root: Path) -> set:
     """User-defined class names whose inheritance chain reaches ``uvm_test`` (dv/**/*.sv)."""
     parents: Dict[str, set] = {}
@@ -542,7 +639,7 @@ class UvmCasePlanChecker(_UvmChecker):
 
 
 class UvmCaseWriteChecker(_UvmChecker):
-    """case_write: every test has a non-empty SystemVerilog file without placeholders."""
+    """case_write: every test has a non-empty SV file and the new list covers all tests."""
 
     def do_check(self, is_complete: bool = False, **kwargs) -> tuple:
         """Validate every test SystemVerilog file under digital/dv/tests (recursively)."""
@@ -568,6 +665,7 @@ class UvmCaseWriteChecker(_UvmChecker):
         issues.extend(_case_layout_issues(root))
         issues.extend(_regr_layout_issues(root))
         issues.extend(_regr_list_syntax_issues(root))
+        issues.extend(_regr_coverage_issues(root))
         issues.extend(_firmware_issues(root, load_profile(root), sv_files))
         return self._verdict(issues, tests=sorted({path.stem for path in sv_files}))
 
@@ -691,7 +789,7 @@ class UvmDeliveryChecker(_UvmChecker):
 
 
 class UvmRegrListChecker(_UvmChecker):
-    """case_run: new tests are listed in a new ai_<time>.lst under dv/regr with group default."""
+    """case_run: the new ai_<time>.lst covers all tests with group default and reference repeat floors."""
 
     def __init__(
         self, *, output_dir: str = DEFAULT_OUTPUT, regr_dir: str = "digital/dv/regr",
@@ -779,6 +877,9 @@ class UvmRegrListChecker(_UvmChecker):
                     f"{sv.relative_to(root).as_posix()}: class name must equal the test name "
                     f"(want 'class {test} extends ...')"
                 )
+        issues.extend(_regr_coverage_issues(
+            root, self.regr_dir, self.group, self.list_pattern.pattern,
+        ))
         return self._verdict(issues, new_lists=sorted(path.name for path in new_lists), planned=planned, listed=sorted(listed))
 
     @staticmethod
