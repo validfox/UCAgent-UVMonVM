@@ -37,6 +37,112 @@ _REGR_TEST_NAME = re.compile(r"^[A-Za-z_]\w*$")
 _REGR_GROUP_ITEM = re.compile(r"^[A-Za-z_]\w*=[0-9]+$")
 
 
+def _case_layout_issues(root: Path) -> List[str]:
+    """Enforce ``dv/tests/<dirs>/<testname>/<testname>.sv`` with ``class <testname> extends ...``.
+
+    Folder name = file name = class name.  A file such as
+    ``digital/dv/tests/new_tests/uart_smoke_top_test.sv`` (group folder holding
+    loose test files) is invalid: gsim resolves a test by name, not by path.
+    """
+    issues: List[str] = []
+    tests_root = root / "digital/dv/tests"
+    if not tests_root.is_dir():
+        return issues
+    for source in sorted(tests_root.rglob("*.sv")):
+        rel = source.relative_to(root).as_posix()
+        test = source.stem
+        if source.parent.name != test:
+            issues.append(
+                f"{rel}: case file must be digital/dv/tests/<dirs>/{test}/{test}.sv "
+                f"(folder name = file name = class name; do not put the .sv directly "
+                f"inside a grouping folder such as digital/dv/tests/new_tests/{test}.sv)"
+            )
+        text = read_text(source) or ""
+        if not re.search(rf"\bclass\s+{re.escape(test)}\s+extends\b", text):
+            issues.append(
+                f"{rel}: class name must equal the test name "
+                f"(want 'class {test} extends ...')"
+            )
+    return issues
+
+
+def _regr_layout_issues(root: Path, regr_dir: str = "digital/dv/regr") -> List[str]:
+    """Regression lists live directly under ``digital/dv/regr/ai_<time>.lst`` (no subdirs)."""
+    issues: List[str] = []
+    regr_root = root / regr_dir
+    if not regr_root.is_dir():
+        return issues
+    for path in sorted(regr_root.rglob("*.lst")):
+        if path.parent != regr_root:
+            rel = path.relative_to(root).as_posix()
+            issues.append(
+                f"{rel}: regression list must be placed directly under {regr_dir}/ "
+                f"(do NOT create a subdirectory; move it to {regr_dir}/{path.name})"
+            )
+    for path in sorted(regr_root.rglob("*")):
+        if path.is_dir() and path.suffix == ".lst":
+            rel = path.relative_to(root).as_posix()
+            issues.append(
+                f"{rel}: a directory is named like a .lst file — use EditTextFile on "
+                f"{regr_dir}/{path.name} directly (no CreateDirectory for regression lists)"
+            )
+    return issues
+
+
+def _regr_syntax_issues(text: str, rel: str) -> List[str]:
+    """Per-line gsim regression-list syntax (mirrors grievous.py f_gen_regr_list).
+
+    gsim skips empty lines and lines not starting with an alphanumeric (its
+    comment convention); ``source:`` lines include another list.  Markdown
+    fences are flagged as junk; anything else that gsim would crash on or
+    mis-run (two colons, bad test name, bad ``group=repeat``) is an issue.
+    """
+    issues: List[str] = []
+    for lineno, raw in enumerate(text.splitlines(), 1):
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        if line.startswith("```"):
+            issues.append(f"{rel}:{lineno}: markdown code fence in regression list "
+                          "(write plain gsim lines, not markdown)")
+            continue
+        if line.startswith("source:") or not line[0].isalnum():
+            continue  # nested list reference / gsim comment (// etc.)
+        if line.count(":") != 1:
+            issues.append(f"{rel}:{lineno}: expected exactly one ':' per line "
+                          f"('testname : group=repeat'); got: {line!r}")
+            continue
+        name, _, groups = line.partition(":")
+        test = name.strip().split()
+        if "/" in name or "\\" in name:
+            issues.append(f"{rel}:{lineno}: test name must not contain a path prefix "
+                          f"({name.strip()!r}); write the bare test name, e.g. "
+                          f"'uart_smoke_top_test : default=1', not 'new_tests/uart_smoke_top_test : default=1'")
+            continue
+        if not test or not _REGR_TEST_NAME.match(test[0]):
+            issues.append(f"{rel}:{lineno}: invalid test name {name.strip()!r} "
+                          "(must be an identifier that matches tests/<dirs>/<name>/<name>.sv)")
+            continue
+        for part in groups.split():
+            if not _REGR_GROUP_ITEM.match(part) or int(part.partition("=")[2]) < 1:
+                issues.append(f"{rel}:{lineno}: invalid group spec {part!r} "
+                              "(want 'groupname=repeat' with repeat >= 1, "
+                              "space-separated for multiple groups)")
+    return issues
+
+
+def _regr_list_syntax_issues(root: Path, regr_dir: str = "digital/dv/regr") -> List[str]:
+    """Validate every top-level ai_<time>.lst as early as env_generate / case_write."""
+    issues: List[str] = []
+    regr_root = root / regr_dir
+    if not regr_root.is_dir():
+        return issues
+    for path in sorted(regr_root.glob("ai_*.lst")):
+        rel = path.relative_to(root).as_posix()
+        issues.extend(_regr_syntax_issues(read_text(path) or "", rel))
+    return issues
+
+
 def _uvm_test_class_names(root: Path) -> set:
     """User-defined class names whose inheritance chain reaches ``uvm_test`` (dv/**/*.sv)."""
     parents: Dict[str, set] = {}
@@ -346,6 +452,9 @@ class UvmTemplateChecker(_UvmChecker):
         data = review.get("data") or {}
         if data and data.get("compile_ok") is not True:
             issues.append(f"{receipt}: compile_ok must be true")
+        issues.extend(_case_layout_issues(root))
+        issues.extend(_regr_layout_issues(root))
+        issues.extend(_regr_list_syntax_issues(root))
         issues.extend(_firmware_issues(root, load_profile(root), sv_files))
         return self._verdict(issues, generated_uvc=sorted(path.name for path in generated))
 
@@ -451,6 +560,9 @@ class UvmCaseWriteChecker(_UvmChecker):
             hits = find_placeholders(text)
             if hits:
                 issues.append(f"{rel}: placeholder text {', '.join(sorted(set(hits)))}")
+        issues.extend(_case_layout_issues(root))
+        issues.extend(_regr_layout_issues(root))
+        issues.extend(_regr_list_syntax_issues(root))
         issues.extend(_firmware_issues(root, load_profile(root), sv_files))
         return self._verdict(issues, tests=sorted({path.stem for path in sv_files}))
 
@@ -616,6 +728,8 @@ class UvmRegrListChecker(_UvmChecker):
         """Validate the new ai_<time>.lst regression list covers every planned test with group default."""
         root = self._root()
         issues: List[str] = []
+        issues.extend(_regr_layout_issues(root, self.regr_dir))
+        issues.extend(_case_layout_issues(root))
         regr_root = root / self.regr_dir
         lst_files = sorted(regr_root.glob("*.lst")) if regr_root.is_dir() else []
         new_lists = [path for path in lst_files if self.list_pattern.match(path.name)]
@@ -671,37 +785,4 @@ class UvmRegrListChecker(_UvmChecker):
         return None
 
     def _syntax_issues(self, text: str, rel: str) -> List[str]:
-        """Per-line gsim regression-list syntax (mirrors grievous.py f_gen_regr_list).
-
-        gsim skips empty lines and lines not starting with an alphanumeric (its
-        comment convention); ``source:`` lines include another list.  Markdown
-        fences are flagged as junk; anything else that gsim would crash on or
-        mis-run (two colons, bad test name, bad ``group=repeat``) is an issue.
-        """
-        issues: List[str] = []
-        for lineno, raw in enumerate(text.splitlines(), 1):
-            line = raw.split("#", 1)[0].strip()
-            if not line:
-                continue
-            if line.startswith("```"):
-                issues.append(f"{rel}:{lineno}: markdown code fence in regression list "
-                              "(write plain gsim lines, not markdown)")
-                continue
-            if line.startswith("source:") or not line[0].isalnum():
-                continue  # nested list reference / gsim comment (// etc.)
-            if line.count(":") != 1:
-                issues.append(f"{rel}:{lineno}: expected exactly one ':' per line "
-                              f"('testname : group=repeat'); got: {line!r}")
-                continue
-            name, _, groups = line.partition(":")
-            test = name.strip().split()
-            if not test or not _REGR_TEST_NAME.match(test[0]):
-                issues.append(f"{rel}:{lineno}: invalid test name {name.strip()!r} "
-                              "(must be an identifier that matches tests/<dirs>/<name>/<name>.sv)")
-                continue
-            for part in groups.split():
-                if not _REGR_GROUP_ITEM.match(part) or int(part.partition("=")[2]) < 1:
-                    issues.append(f"{rel}:{lineno}: invalid group spec {part!r} "
-                                  "(want 'groupname=repeat' with repeat >= 1, "
-                                  "space-separated for multiple groups)")
-        return issues
+        return _regr_syntax_issues(text, rel)

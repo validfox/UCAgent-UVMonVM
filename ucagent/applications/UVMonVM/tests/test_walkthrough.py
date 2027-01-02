@@ -316,6 +316,69 @@ def test_case_write_markdown_fence_in_sv_is_rejected(tmp_path):
     assert "markdown code fence" in str(info)
 
 
+# ---- Case file layout & regression list location (task-11 incident, 2027-01-02) ------------
+
+def test_case_file_in_group_folder_is_rejected(tmp_path):
+    """digital/dv/tests/new_tests/uart_smoke_top_test.sv violates folder=file=class."""
+    workspace = build_valid_workspace(tmp_path / "ws")
+    loose = workspace / "digital" / "dv" / "tests" / "new_tests" / "uart_smoke_top_test.sv"
+    loose.parent.mkdir(parents=True, exist_ok=True)
+    loose.write_text("class uart_smoke_top_test extends uvm_test;\nendclass\n", encoding="utf-8")
+    _refresh_fingerprints(workspace)
+    for stage in ("env_generate", "case_write", "case_run"):
+        ok, info = _check_stage(workspace, stage)
+        assert ok is False, (stage, info)
+        assert "folder name = file name = class name" in str(info)
+
+
+def test_nested_case_directory_matching_class_is_accepted(tmp_path):
+    """dv/tests/<dirs>/<test>/<test>.sv with 'class <test> extends' is valid."""
+    workspace = build_valid_workspace(tmp_path / "ws")
+    case = workspace / "digital" / "dv" / "tests" / "uart" / "uart_smoke_top_test" / "uart_smoke_top_test.sv"
+    case.parent.mkdir(parents=True, exist_ok=True)
+    case.write_text("class uart_smoke_top_test extends uvm_test;\nendclass\n", encoding="utf-8")
+    lst = workspace / "digital" / "dv" / "regr" / "ai_20270102_1613.lst"
+    lst.write_text("hello_world : default=1\nuart_smoke_top_test : default=1\n", encoding="utf-8")
+    _refresh_fingerprints(workspace)
+    ok, info = _check_stage(workspace, "case_write")
+    assert ok is True, info
+    ok, info = _check_stage(workspace, "case_run")
+    assert ok is True, info
+
+
+def test_regression_list_in_subdirectory_is_rejected(tmp_path):
+    """ai_<time>/ai_<time>.lst is forbidden: put the .lst directly in digital/dv/regr/."""
+    workspace = build_valid_workspace(tmp_path / "ws")
+    sub = workspace / "digital" / "dv" / "regr" / "ai_20270102_1613"
+    sub.mkdir(parents=True, exist_ok=True)
+    (sub / "ai_20270102_1613.lst").write_text("hello_world : default=1\n", encoding="utf-8")
+    for stage in ("env_generate", "case_write", "case_run"):
+        ok, info = _check_stage(workspace, stage)
+        assert ok is False, (stage, info)
+        assert "must be placed directly under digital/dv/regr" in str(info)
+
+
+def test_regression_list_directory_named_lst_is_rejected(tmp_path):
+    """CreateDirectory on a '.lst' path (task-11 did this) is forbidden."""
+    workspace = build_valid_workspace(tmp_path / "ws")
+    (workspace / "digital" / "dv" / "regr" / "ai_20270102_1613.lst").mkdir(parents=True, exist_ok=True)
+    for stage in ("env_generate", "case_write", "case_run"):
+        ok, info = _check_stage(workspace, stage)
+        assert ok is False, (stage, info)
+        assert "a directory is named like a .lst file" in str(info)
+
+
+def test_regression_list_path_prefixed_testname_is_rejected(tmp_path):
+    """'new_tests/uart_smoke_top_test : default=1' has a path in testname."""
+    workspace = build_valid_workspace(tmp_path / "ws")
+    (workspace / "digital" / "dv" / "regr" / "ai_20261231_1200.lst").write_text(
+        "new_tests/uart_smoke_top_test : default=1\n", encoding="utf-8")
+    for stage in ("case_write", "case_run"):
+        ok, info = _check_stage(workspace, stage)
+        assert ok is False, (stage, info)
+        assert "test name must not contain a path prefix" in str(info)
+
+
 def _baseline(workspace: Path) -> None:
     """Run the preflight gate once so the protected-asset baseline is recorded."""
     ok, info = _check_stage(workspace, "preflight")
