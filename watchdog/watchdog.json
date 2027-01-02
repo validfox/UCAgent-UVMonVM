@@ -1,0 +1,12 @@
+{
+  "poll_interval_seconds": 30,
+  "event_stall_minutes": 5,
+  "tool_wallclock_default_minutes": 120,
+  "tool_wallclock_overrides": {},
+  "repeat_fail_threshold": 4,
+  "stage_stall_minutes": 60,
+  "task_quiet_minutes": 30,
+  "alert_still_active_minutes": 30,
+  "master_probe_timeout_seconds": 3,
+  "max_toolcall_history": 12
+}
