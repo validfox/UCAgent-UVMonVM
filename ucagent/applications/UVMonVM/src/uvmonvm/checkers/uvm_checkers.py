@@ -448,6 +448,11 @@ class UvmTemplateChecker(_UvmChecker):
                 )
         # The environment must actually compile before this stage may complete.
         receipt = f"{self.output_dir}/receipts/compile/result.json"
+        if not (root / receipt).is_file():
+            issues.append(
+                f"{receipt}: run UvmRun(mode='single', test='hello_world', receipt_name='compile') "
+                "as env_generate step 6; a missing receipt is NOT a sim.setup/DESIGN_FILES error"
+            )
         review = self._review(receipt, issues)
         data = review.get("data") or {}
         if data and data.get("compile_ok") is not True:

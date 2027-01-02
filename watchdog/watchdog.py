@@ -6,11 +6,12 @@
   1. EVENT_STALL      模型无响应：事件流长时间无新事件（非工具在飞）
   2. TOOL_HANG        工具在飞超过墙钟上限（长仿真合法上限默认 120 分钟）
   3. REPEAT_FAIL      同签名工具调用连续失败成环
-  4. STAGE_REGRESSION 工作流阶段回退
+  4. JOURNAL_LOOP     连续多次写入相同阶段日志（无进展的兜圈）
+  5. STAGE_REGRESSION 工作流阶段回退
   5. STAGE_STALL      阶段长期校验失败不前进
-  6. RECEIPTS_JUNK    ai-docs/receipts 出现允许清单外的垃圾文件
-  7. TASK_QUIET       任务标记 running 但 transcript/进程日志全部沉寂（疑似猝死）
-  8. MASTER_DOWN      Master HTTP 不可达但仍有 running 任务
+  7. RECEIPTS_JUNK    ai-docs/receipts 出现允许清单外的垃圾文件
+  8. TASK_QUIET       任务标记 running 但 transcript/进程日志全部沉寂（疑似猝死）
+  9. MASTER_DOWN      Master HTTP 不可达但仍有 running 任务
 
 告警出口（L1/L2）：
   - 控制台高亮输出（本窗口）
@@ -46,6 +47,7 @@ CONFIG_DEFAULTS = {
     "tool_wallclock_default_minutes": 120,  # 长仿真合法上限（用户暂定 2 小时）
     "tool_wallclock_overrides": {},    # {"uvmrun": 120} 按工具名(小写)覆盖
     "repeat_fail_threshold": 4,        # 同签名连续失败次数阈值
+    "journal_loop_threshold": 4,       # 连续写入相同阶段日志次数阈值
     "stage_stall_minutes": 60,         # 阶段校验失败停滞阈值
     "task_quiet_minutes": 30,          # running 任务全日志沉寂阈值
     "alert_still_active_minutes": 30,  # 持续告警的重复上报间隔
@@ -193,6 +195,7 @@ def analyze_transcript(path: Path) -> dict:
             m = CALL_NAME_RE.search(text)
             name = m.group(1) if m else "unknown"
             after = text.split(TOOL_CALLS_MARK, 1)[1]
+            after = re.sub(r"call_[A-Za-z0-9_]+", "call_#", after)  # 调用 id 每次都变，归一化掉
             norm = re.sub(r"\d+", "#", re.sub(r"\s+", "", after))[:1024]
             rec = CallRecord(name, f"{name}:{norm}", t or now_ts())
             calls.append(rec)
@@ -352,6 +355,21 @@ class Watchdog:
                         "rule": "REPEAT_FAIL", "level": "WARN",
                         "detail": (f"工具 {window[0].name} 以相同参数连续失败 {thr} 次，"
                                    "模型陷入重复尝试循环。"),
+                        "evidence": f"sig={window[0].sig[:120]}…",
+                    })
+
+            # 2b. 重复写相同 journal（成功回执也会成环，REPEAT_FAIL 抓不到）
+            jthr = int(self.cfg["journal_loop_threshold"])
+            tail = ana["calls"]
+            if len(tail) >= jthr:
+                window = tail[-jthr:]
+                if (all(c.name == "SetCurrentStageJournal" and c.resolved for c in window)
+                        and len({c.sig for c in window}) == 1):
+                    alerts.append({
+                        "rule": "JOURNAL_LOOP", "level": "WARN",
+                        "detail": (f"连续 {jthr} 次写入相同内容的阶段日志（"
+                                   "SetCurrentStageJournal），模型在原地兜圈、"
+                                   "没有调用实质工具推进阶段。"),
                         "evidence": f"sig={window[0].sig[:120]}…",
                     })
 

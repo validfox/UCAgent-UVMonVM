@@ -151,6 +151,26 @@ def test_repeat_fail_needs_same_signature(tmp_path):
     assert "REPEAT_FAIL" not in [a["rule"] for a in alerts]
 
 
+def test_journal_loop_with_successful_results(tmp_path):
+    """Repeated identical SetCurrentStageJournal (task-12) loops even when every call succeeds."""
+    events = []
+    eid = 0
+    for i in range(4):
+        eid += 1
+        events.append(call_block("SetCurrentStageJournal",
+                                 '{"journal": "阶段3停滞原因：缺少block"}', NOW - 400 + i * 60))
+        eid += 1
+        events.append({"id": eid, "time": NOW - 350 + i * 60, "source": "tool",
+                       "kind": "result", "view": "activity",
+                       "text": "Tool Message\nName: SetCurrentStageJournal\nAppend journal success."})
+    write_transcript(tmp_path / "executions", CLIENT, events)
+    w = make_watchdog(tmp_path)
+    _, alerts = w.check_task("task-t", entry_for(tmp_path / "ws"))
+    rules = [a["rule"] for a in alerts]
+    assert "JOURNAL_LOOP" in rules
+    assert "REPEAT_FAIL" not in rules
+
+
 def test_stage_regression(tmp_path):
     ws = make_ws(tmp_path, {"stage_index": 2, "passed": True, "time": NOW})
     w = make_watchdog(tmp_path)
