@@ -194,7 +194,7 @@ uart_stress_test        : default=10   # 压力/稳定性/随机/长时
 | # | 阶段 | 产物 | 门禁（Checker） |
 | --- | --- | --- | --- |
 | 1 | preflight | `{OUT}/inputs_inventory.md`（SoC 另有 `{OUT}/inputs/uvm_c_interaction.md`） | `UvmPreflightChecker`：`project.cshrc`/`sim.setup`/`grievous.py`/`uvc/_template/rename.csh` 存在；清单有 `## 输入清单`；SoC（profile 声明或自动探测）另要求 `uvm_c_interaction.md` 含 `## 固件与构建`/`## C-SV 交互`/`## 分工规则` |
-| 2 | spec_analysis | `{OUT}/spec_analysis.md` | `UvmSpecChecker`：`## 功能点` 有 F-* 编号、`## 风险` |
+| 2 | spec_analysis | `{OUT}/spec_analysis.md` | `UvmSpecChecker`：`## 功能点` 有 F-* 编号、`## 风险`；`{OUT}/inputs/spec.md`（项目方权威规格，只读）存在时，其 P0 条目必须逐条在 F-* 行标注映射（如 `F-1 (P0-1)`，缺 P0 阻断）、P1 缺失给 warning、P2 可选 |
 | 3 | verification_plan | `{OUT}/verification_plan.md` | `UvmPlanChecker`：TP-*、CG-*，每个 F-* 在计划中被引用 |
 | 4 | env_generate | `digital/dv/tests/<new_test>/`（复用既有环境时只加新 test）；或 `digital/dv/uvc/<new>_uvc/` + `etc/env.f` 追加；`{OUT}/receipts/compile/` | `UvmTemplateChecker`：UVC 目录（复用既有或按模板派生）、无 `xwing` 残留、env.f 引用、真实 UVM 包（uvm_pkg/uvm_macros/extends uvm_*）、test（`extends uvm_test` 或既有的 `extends <base_test>`）、**compile 回执 compile_ok=true**、受保护文件未变、`{OUT}/receipts/**` 下无 `.sv/.f`；SoC 项目握手 SV 必须有固件 |
 | 5 | compile | `{OUT}/receipts/compile/` | `UvmCompileChecker`：回执合法 + 指纹一致 + `compile_ok=true` |

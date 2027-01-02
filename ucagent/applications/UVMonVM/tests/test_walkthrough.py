@@ -215,6 +215,61 @@ def test_coverage_without_exit_still_blocks_with_hint(tmp_path):
     assert "coverage.target" in str(info)
 
 
+# ---- Spec-driven spec_analysis mapping gate (2027-01-02) -----------------------------------
+
+def _write_spec(workspace: Path, ids: list[str]) -> None:
+    inputs = workspace / "ai-docs" / "inputs"
+    inputs.mkdir(parents=True, exist_ok=True)
+    lines = ["# 项目规格\n\n", "## 功能点\n\n"]
+    for sid in ids:
+        lines.append(f"- **{sid} 条目行为说明**：一句可验证的行为。\n")
+    (inputs / "spec.md").write_text("".join(lines), encoding="utf-8")
+
+
+def _write_spec_analysis(workspace: Path, tags: list[str]) -> None:
+    lines = ["# 规格分析\n\n", "## 功能点\n\n"]
+    for i, tag in enumerate(tags, start=1):
+        suffix = f" ({tag})" if tag else ""
+        lines.append(f"- F-{i}{suffix} 一句可验证的行为。\n")
+    lines.append("\n## 风险\n\n- R-1 复位与时钟的竞争。\n")
+    (workspace / "ai-docs" / "spec_analysis.md").write_text("".join(lines), encoding="utf-8")
+
+
+def test_spec_p0_entries_all_mapped_passes(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    _write_spec(workspace, ["P0-1", "P0-2", "P1-1"])
+    _write_spec_analysis(workspace, ["P0-1", "P0-2", "P1-1"])
+    ok, info = _check_stage(workspace, "spec_analysis")
+    assert ok is True, info
+    assert "warnings" in str(info)
+
+
+def test_spec_missing_p0_entry_blocks(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    _write_spec(workspace, ["P0-1", "P0-2", "P1-1"])
+    _write_spec_analysis(workspace, ["P0-1", "", "P1-1"])   # P0-2 not tagged anywhere
+    ok, info = _check_stage(workspace, "spec_analysis")
+    assert ok is False
+    assert "P0-2" in str(info)
+
+
+def test_spec_missing_p1_entry_warns_but_passes(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    _write_spec(workspace, ["P0-1", "P1-1", "P1-2"])
+    _write_spec_analysis(workspace, ["P0-1", "P1-1", ""])   # P1-2 missing -> warning only
+    ok, info = _check_stage(workspace, "spec_analysis")
+    assert ok is True, info
+    assert "P1-2" in str(info)
+
+
+def test_no_spec_md_keeps_legacy_behaviour(tmp_path):
+    """Without a project spec.md the gate is a no-op (backward compatible)."""
+    workspace = build_valid_workspace(tmp_path / "ws")
+    ok, info = _check_stage(workspace, "spec_analysis")
+    assert ok is True, info
+
+
+
 
 def test_template_token_leftover_is_rejected(tmp_path):
     workspace = build_valid_workspace(tmp_path / "ws")

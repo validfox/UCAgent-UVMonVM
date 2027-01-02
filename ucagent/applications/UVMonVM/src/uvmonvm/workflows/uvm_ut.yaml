@@ -115,7 +115,7 @@ stage:
 - name: spec_analysis
   desc: 拆解规格为功能点与风险
   task:
-  - 通读用户规格与相关 RTL（没有 spec 时从头读 RTL 推导，并在文档开头注明“规格来源：RTL 推导（无 spec，warning）”），在 {OUT}/spec_analysis.md 中以“## 功能点”逐条列 F-1、F-2… 功能点（每条一句可验证的行为）。
+  - 通读用户规格与相关 RTL（没有 spec 时从头读 RTL 推导，并在文档开头注明“规格来源：RTL 推导（无 spec，warning）”），在 {OUT}/spec_analysis.md 中以“## 功能点”逐条列 F-1、F-2… 功能点（每条一句可验证的行为）。**{OUT}/inputs/spec.md 存在时它就是权威规格（项目方提供，只读）**：其 P0/P1 条目必须逐条映射——每个条目至少对应一个 F-*，并在该 F-* 行标注条目号（如 `F-1 (P0-1) (P1-3)`，一个 F-* 可带多个条目号）；Checker 会校验：缺任何 P0 条目直接阻断，缺 P1 条目给 warning，P2 条目可选映射。
   - 以“## 风险”列出时序、边界、复位等风险点；不要留 TODO/待补充 之类占位。
   output_files:
   - '{OUT}/spec_analysis.md'

@@ -444,10 +444,15 @@ class UvmPreflightChecker(_UvmChecker):
 
 
 class UvmSpecChecker(_UvmChecker):
-    """spec_analysis: functional points (F-*) and risks in ``{OUT}/spec_analysis.md``."""
+    """spec_analysis: functional points (F-*) and risks in ``{OUT}/spec_analysis.md``.
+
+    When the project provides ``{OUT}/inputs/spec.md`` with bullet entries ``**P0-n`` /
+    ``**P1-n``, every P0 entry must be tagged in spec_analysis.md (blocking); missing P1
+    tags are warnings only.
+    """
 
     def do_check(self, is_complete: bool = False, **kwargs) -> tuple:
-        """Validate spec_analysis.md headings and its functional point ids."""
+        """Validate spec_analysis.md headings, functional point ids and spec.md mapping."""
         root = self._root()
         doc = self._doc("spec_analysis.md")
         issues = check_doc(root, doc, headings=("## 功能点", "## 风险"), min_chars=20)
@@ -455,7 +460,25 @@ class UvmSpecChecker(_UvmChecker):
         points = find_ids(text, "F")
         if not points:
             issues.append(f"{doc} must list at least one functional point id (e.g. F-1)")
-        return self._verdict(issues, functional_points=points)
+        warnings: List[str] = []
+        p0, p1, spec_rel = _spec_entry_ids(root, self.output_dir)
+        if p0 or p1:
+            tagged = set(_SPEC_ID_TAG.findall(text))
+            missing_p0 = sorted(p0 - tagged)
+            if missing_p0:
+                issues.append(
+                    f"{doc} misses spec.md P0 entries (every P0 entry must map to at least one F-* "
+                    f"tagged with its spec id, e.g. 'F-1 (P0-1)'): {', '.join(missing_p0)}"
+                )
+            missing_p1 = sorted(p1 - tagged)
+            if missing_p1:
+                warnings.append(
+                    f"{doc} does not tag spec.md P1 entries (warning only): {', '.join(missing_p1)}"
+                )
+        return self._verdict(
+            issues, warnings=warnings, functional_points=points,
+            spec_entries={"file": spec_rel, "p0": sorted(p0), "p1": sorted(p1)},
+        )
 
 
 class UvmPlanChecker(_UvmChecker):
@@ -691,6 +714,34 @@ class UvmCaseRunChecker(_ReceiptChecker):
             if not tests:
                 issues.append(f"{self.receipt}: tests[] must not be empty")
         return self._verdict(issues, receipt=self.receipt)
+
+
+_SPEC_BULLET_ID = re.compile(r"^\s*[-*]\s+\*\*(P[012]-\d+)\b")
+_SPEC_ID_TAG = re.compile(r"\bP[012]-\d+\b")
+
+
+def _spec_entry_ids(root: Path, output_dir: str) -> Tuple[set, set, str]:
+    """Parse prioritized bullet ids (``P0-n``/``P1-n``) from the project spec ``{OUT}/inputs/spec.md``.
+
+    The spec is user-authored; entries are bullets like ``- **P0-1 UART0 loopback**: ...``.
+    Returns ``(p0_ids, p1_ids, spec_rel)``; empty sets when the file is absent (gate skips).
+    """
+    rel = f"{output_dir}/inputs/spec.md"
+    path = root / rel
+    if not path.is_file():
+        return set(), set(), rel
+    p0: set = set()
+    p1: set = set()
+    for line in (read_text(path) or "").splitlines():
+        m = _SPEC_BULLET_ID.match(line)
+        if not m:
+            continue
+        sid = m.group(1)
+        if sid.startswith("P0"):
+            p0.add(sid)
+        elif sid.startswith("P1"):
+            p1.add(sid)
+    return p0, p1, rel
 
 
 def _coverage_waiver(root: Path, waiver_rel: str, percent: float) -> Tuple[Optional[Dict[str, Any]], str]:
