@@ -77,10 +77,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install build tools
+      - name: Install build tools and runtime dependencies
         run: |
           python -m pip install --upgrade pip
           python -m pip install build 'setuptools>=80' setuptools-scm wheel pytest
+          # Runtime dependencies are needed to run the bundled plugin check below;
+          # PYTHONPATH=<extracted wheel> still takes precedence over this editable install.
+          python -m pip install -e .
       - name: Build sdist and wheel
         run: |
           python -m build --outdir dist
@@ -119,10 +122,12 @@ jobs:
                   z.extractall(tmp)
               env = dict(os.environ, PYTHONPATH=tmp)
               out = subprocess.run([sys.executable, "-m", "ucagent", "--validate-plugin", "uvmonvm"],
-                                   cwd=tmp, env=env, capture_output=True, text=True, check=True)
+                                   cwd=tmp, env=env, capture_output=True, text=True)
+              assert out.returncode == 0, (out.stdout[-800:], out.stderr[-800:])
               assert '"name": "uvmonvm"' in out.stdout, out.stdout[-500:]
               apps = subprocess.run([sys.executable, "-m", "ucagent", "--list-apps"],
-                                    cwd=tmp, env=env, capture_output=True, text=True, check=True)
+                                    cwd=tmp, env=env, capture_output=True, text=True)
+              assert apps.returncode == 0, (apps.stdout[-800:], apps.stderr[-800:])
               assert "uvmonvm" in apps.stdout, apps.stdout[-500:]
               print("wheel plugin validation OK")
           PY
