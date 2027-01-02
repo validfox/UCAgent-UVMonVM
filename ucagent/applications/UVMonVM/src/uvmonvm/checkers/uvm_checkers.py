@@ -33,6 +33,8 @@ _CLASS_EXTENDS = re.compile(r"\bclass\s+([A-Za-z_]\w*)\s+extends\s+([A-Za-z_]\w*
 # (e.g. an agent-crafted sim.setup / *.sv / fake result copy) fails every stage gate.
 _UVMRUN_RECEIPT_FILES = {"result.json", "grievous.log", "latest_sim.log", "receipt.json",
                          "dashboard.html", "gcc_0.log", "gcc_1.log", "failed_run.json"}
+_REGR_TEST_NAME = re.compile(r"^[A-Za-z_]\w*$")
+_REGR_GROUP_ITEM = re.compile(r"^[A-Za-z_]\w*=[0-9]+$")
 
 
 def _uvm_test_class_names(root: Path) -> set:
@@ -441,6 +443,9 @@ class UvmCaseWriteChecker(_UvmChecker):
             text = read_text(source) or ""
             if len(text.strip()) < 20:
                 issues.append(f"test file is empty: {rel}")
+            if "```" in text:
+                issues.append(f"{rel}: markdown code fence (```) inside SystemVerilog "
+                              "(the compiler rejects it; write plain SV, no markdown)")
             if "class" not in text:
                 issues.append(f"test file has no class declaration: {rel}")
             hits = find_placeholders(text)
@@ -582,7 +587,7 @@ class UvmRegrListChecker(_UvmChecker):
 
     @staticmethod
     def _parse_list(text: str) -> Dict[str, Dict[str, int]]:
-        """Parse ``<test> : <group>=<repeat>[, <group>=<repeat>]`` lines (gsim regression list syntax)."""
+        """Parse ``<test> : <group>=<repeat> [<group>=<repeat>...]`` lines (gsim: groups are whitespace-separated)."""
         entries: Dict[str, Dict[str, int]] = {}
         for raw in text.splitlines():
             line = raw.split("#", 1)[0].strip()
@@ -592,7 +597,7 @@ class UvmRegrListChecker(_UvmChecker):
             test = name.strip()
             if not test:
                 continue
-            for part in groups.split(","):
+            for part in groups.split():
                 part = part.strip()
                 if not part:
                     continue
@@ -625,6 +630,8 @@ class UvmRegrListChecker(_UvmChecker):
             issues.append(f"{self._doc('test_plan.md')}: no '- TC-n <test_name>' lines found")
         listed: Dict[str, Dict[str, int]] = {}
         for path in new_lists:
+            rel = path.relative_to(root).as_posix()
+            issues.extend(self._syntax_issues(read_text(path) or "", rel))
             for test, groups in self._parse_list(read_text(path) or "").items():
                 listed.setdefault(test, {}).update(groups)
         missing = [test for test in planned if test not in listed]
@@ -637,8 +644,64 @@ class UvmRegrListChecker(_UvmChecker):
         if bad_repeat:
             issues.append(f"tests with repeat < 1 for group {self.group!r}: " + ", ".join(bad_repeat))
         tests_root = root / "digital/dv/tests"
-        test_files = {path.stem for path in tests_root.rglob("*.sv")} if tests_root.is_dir() else set()
-        no_file = [test for test in sorted(listed) if tests_root.is_dir() and test not in test_files]
-        if no_file:
-            issues.append("tests listed in the new regression list have no .sv under digital/dv/tests: " + ", ".join(no_file))
+        for test in sorted(listed):
+            if not tests_root.is_dir():
+                continue
+            sv = self._test_file(tests_root, test)
+            if sv is None:
+                issues.append(
+                    f"regression list test has no matching case file (want "
+                    f"digital/dv/tests/<dirs>/{test}/{test}.sv, folder name = file name = class name): {test}"
+                )
+                continue
+            text = read_text(sv) or ""
+            if not re.search(rf"\bclass\s+{re.escape(test)}\s+extends\b", text):
+                issues.append(
+                    f"{sv.relative_to(root).as_posix()}: class name must equal the test name "
+                    f"(want 'class {test} extends ...')"
+                )
         return self._verdict(issues, new_lists=sorted(path.name for path in new_lists), planned=planned, listed=sorted(listed))
+
+    @staticmethod
+    def _test_file(tests_root: Path, test: str) -> Path | None:
+        """The case file of ``test``: ``tests/<any levels>/<test>/<test>.sv``."""
+        for path in sorted(tests_root.rglob("*.sv")):
+            if path.stem == test and path.parent.name == test:
+                return path
+        return None
+
+    def _syntax_issues(self, text: str, rel: str) -> List[str]:
+        """Per-line gsim regression-list syntax (mirrors grievous.py f_gen_regr_list).
+
+        gsim skips empty lines and lines not starting with an alphanumeric (its
+        comment convention); ``source:`` lines include another list.  Markdown
+        fences are flagged as junk; anything else that gsim would crash on or
+        mis-run (two colons, bad test name, bad ``group=repeat``) is an issue.
+        """
+        issues: List[str] = []
+        for lineno, raw in enumerate(text.splitlines(), 1):
+            line = raw.split("#", 1)[0].strip()
+            if not line:
+                continue
+            if line.startswith("```"):
+                issues.append(f"{rel}:{lineno}: markdown code fence in regression list "
+                              "(write plain gsim lines, not markdown)")
+                continue
+            if line.startswith("source:") or not line[0].isalnum():
+                continue  # nested list reference / gsim comment (// etc.)
+            if line.count(":") != 1:
+                issues.append(f"{rel}:{lineno}: expected exactly one ':' per line "
+                              f"('testname : group=repeat'); got: {line!r}")
+                continue
+            name, _, groups = line.partition(":")
+            test = name.strip().split()
+            if not test or not _REGR_TEST_NAME.match(test[0]):
+                issues.append(f"{rel}:{lineno}: invalid test name {name.strip()!r} "
+                              "(must be an identifier that matches tests/<dirs>/<name>/<name>.sv)")
+                continue
+            for part in groups.split():
+                if not _REGR_GROUP_ITEM.match(part) or int(part.partition("=")[2]) < 1:
+                    issues.append(f"{rel}:{lineno}: invalid group spec {part!r} "
+                                  "(want 'groupname=repeat' with repeat >= 1, "
+                                  "space-separated for multiple groups)")
+        return issues

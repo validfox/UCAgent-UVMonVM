@@ -249,6 +249,73 @@ def test_new_regression_list_zero_repeat_is_rejected(tmp_path):
     assert "repeat < 1" in str(info)
 
 
+def test_new_regression_list_nonexistent_test_name_is_rejected(tmp_path):
+    """The task-7 incident: 'test : default=1' — a test name that does not exist."""
+    workspace = build_valid_workspace(tmp_path / "ws")
+    (workspace / "digital" / "dv" / "regr" / "ai_20261231_1200.lst").write_text(
+        "hello_world : default=1\ntest : default=1\n", encoding="utf-8")
+    ok, info = _check_stage(workspace, "case_run")
+    assert ok is False
+    assert "no matching case file" in str(info)
+    assert ": test" in str(info)
+
+
+def test_new_regression_list_markdown_fence_is_rejected(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    (workspace / "digital" / "dv" / "regr" / "ai_20261231_1200.lst").write_text(
+        "```markdown\nhello_world : default=1\n```\n", encoding="utf-8")
+    ok, info = _check_stage(workspace, "case_run")
+    assert ok is False
+    assert "markdown code fence" in str(info)
+
+
+def test_new_regression_list_class_name_mismatch_is_rejected(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    test_sv = workspace / "digital" / "dv" / "tests" / "hello_world" / "hello_world.sv"
+    test_sv.write_text("class not_hello_world extends uvm_test;\nendclass\n", encoding="utf-8")
+    _refresh_fingerprints(workspace)
+    ok, info = _check_stage(workspace, "case_run")
+    assert ok is False
+    assert "class name must equal the test name" in str(info)
+
+
+def test_new_regression_list_two_colons_is_rejected(tmp_path):
+    """grievous.py does `_c, _g = line.split(':')` — a second colon crashes it."""
+    workspace = build_valid_workspace(tmp_path / "ws")
+    (workspace / "digital" / "dv" / "regr" / "ai_20261231_1200.lst").write_text(
+        "hello_world : default=1 : A=2\n", encoding="utf-8")
+    ok, info = _check_stage(workspace, "case_run")
+    assert ok is False
+    assert "exactly one ':'" in str(info)
+
+
+def test_new_regression_list_bad_group_spec_is_rejected(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    (workspace / "digital" / "dv" / "regr" / "ai_20261231_1200.lst").write_text(
+        "hello_world : default=abc\n", encoding="utf-8")
+    ok, info = _check_stage(workspace, "case_run")
+    assert ok is False
+    assert "invalid group spec" in str(info)
+
+
+def test_new_regression_list_comment_and_groups_still_pass(tmp_path):
+    workspace = build_valid_workspace(tmp_path / "ws")
+    (workspace / "digital" / "dv" / "regr" / "ai_20261231_1200.lst").write_text(
+        "// ai generated\nhello_world : A=2 default=1\n# trailing note\n", encoding="utf-8")
+    ok, info = _check_stage(workspace, "case_run")
+    assert ok is True, info
+
+
+def test_case_write_markdown_fence_in_sv_is_rejected(tmp_path):
+    """The task-7 incident: ``` fences around the generated test body are uncompilable."""
+    workspace = build_valid_workspace(tmp_path / "ws")
+    test_sv = workspace / "digital" / "dv" / "tests" / "hello_world" / "hello_world.sv"
+    test_sv.write_text("```\n" + test_sv.read_text(encoding="utf-8") + "```\n", encoding="utf-8")
+    ok, info = _check_stage(workspace, "case_write")
+    assert ok is False
+    assert "markdown code fence" in str(info)
+
+
 def _baseline(workspace: Path) -> None:
     """Run the preflight gate once so the protected-asset baseline is recorded."""
     ok, info = _check_stage(workspace, "preflight")
