@@ -75,6 +75,8 @@ def test_run_gsim_single_archives_result_and_receipt(tmp_path):
             return _ok("PASS banner block\n")
         if script.startswith('cat "/home/nemo/sim/demo/hello_world/latest_sim.log"'):
             return _ok("UVM Report Summary\n")
+        if script.startswith('cat "/home/nemo/sim/demo/hello_world/gcc_0.log"'):
+            return _ok("[ 12%] CC main0.c\n")
         return ExecResult(script=script, exit_code=1, stdout="", stderr="not found", duration_s=0.01)
 
     result = run_gsim("h", str(root), "/home/nemo/projects/demo", test="hello_world", wave=True,
@@ -84,7 +86,8 @@ def test_run_gsim_single_archives_result_and_receipt(tmp_path):
     assert result["review"]["summary"]["status"] == "pass"
     assert result["result_path"] == "/home/nemo/sim/demo/hello_world/result.json"
     names = {item["name"] for item in result["archived"]}
-    assert {"result.json", "grievous.log", "latest_sim.log"} <= names
+    assert {"result.json", "grievous.log", "latest_sim.log", "gcc_0.log"} <= names
+    assert (arch / "gcc_0.log").read_text(encoding="utf-8").startswith("[ 12%] CC main0.c")
     receipt = json.loads((arch / "receipt.json").read_text(encoding="utf-8"))
     assert receipt["kind"] == "gsim_run_receipt"
     assert receipt["args"] == ["-t", "hello_world", "-w"]

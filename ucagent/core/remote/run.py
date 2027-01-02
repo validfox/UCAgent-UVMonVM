@@ -336,6 +336,9 @@ def run_gsim(
     if result_dir:
         save("grievous.log", _fetch_text(config, result_dir + "/grievous.log", runner))
         save("latest_sim.log", _fetch_text(config, result_dir + "/latest_sim.log", runner))
+        # C firmware compiler log (SoC tests): gsim's makefile redirects gcc output here.
+        for gcc_name in ("gcc_0.log", "gcc_1.log"):
+            save(gcc_name, _fetch_text(config, result_dir + "/" + gcc_name, runner))
         if isinstance(obj, dict):
             coverage = obj.get("coverage") if isinstance(obj.get("coverage"), dict) else {}
             report_dir = str(coverage.get("report_dir") or "").strip().rstrip("/")
@@ -401,7 +404,8 @@ def run_gsim(
 # Shared "uvmonvm receipt" archive semantics (used by the UvmRun tool, Web API and CLI).
 RECEIPT_NAMES = ("compile", "smoke", "case_run", "coverage", "final_regression")
 DEFAULT_RECEIPT_NAMES = {"single": "smoke", "regression": "case_run"}
-_RECEIPT_FILES = ("result.json", "grievous.log", "latest_sim.log", "receipt.json", "dashboard.html")
+_RECEIPT_FILES = ("result.json", "grievous.log", "latest_sim.log", "receipt.json", "dashboard.html",
+                  "gcc_0.log", "gcc_1.log")
 
 
 def normalize_receipt_name(receipt_name: str, mode: str) -> str:
