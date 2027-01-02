@@ -132,7 +132,7 @@ def test_maintained_plugin_sources_use_supported_interfaces():
         relative = path.relative_to(folder)
         if "tests" in relative.parts or path.is_symlink():
             continue
-        source = path.read_text()
+        source = path.read_text(encoding="utf-8")
         try:
             errors = plugin_import_errors(source)
         except SyntaxError:

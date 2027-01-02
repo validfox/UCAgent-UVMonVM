@@ -1,0 +1,74 @@
+Command: /home/felix/sim/mcuplus//hello_world/simv +fsdb+all +fsdb+autoflush +UVM_MAX_QUIT_COUNT=100 +UVM_TIMEOUT=10000000000,NO +UVM_TESTNAME=hello_world +ntb_random_seed=1418733933 -l /home/felix/sim/mcuplus//hello_world/sim_26_12_31__114137_seed1418733933.log
+Chronologic VCS simulator copyright 1991-2018
+Contains Synopsys proprietary information.
+Compiler version O-2018.09-SP2_Full64; Runtime version O-2018.09-SP2_Full64;  Dec 31 11:41 2026
+----------------------------------------------------------------
+UVM-1.1d.Synopsys
+(C) 2007-2013 Mentor Graphics Corporation
+(C) 2007-2013 Cadence Design Systems, Inc.
+(C) 2006-2013 Synopsys, Inc.
+(C) 2011-2013 Cypress Semiconductor Corp.
+----------------------------------------------------------------
+
+  ***********       IMPORTANT RELEASE NOTES         ************
+
+  You are using a version of the UVM library that has been compiled
+  with `UVM_NO_DEPRECATED undefined.
+  See http://www.eda.org/svdb/view.php?id=3313 for more details.
+
+  You are using a version of the UVM library that has been compiled
+  with `UVM_OBJECT_MUST_HAVE_CONSTRUCTOR undefined.
+  See http://www.eda.org/svdb/view.php?id=3770 for more details.
+
+      (Specify +UVM_NO_RELNOTES to turn off this notice)
+
+*Verdi* Loading libsscore_vcs201809.so
+FSDB Dumper for VCS, Release Verdi_O-2018.09-SP2, Linux x86_64/64bit, 02/21/2019
+(C) 1996 - 2019 by Synopsys, Inc.
+*Verdi* : Create FSDB file 'novas.fsdb'
+*Verdi* : Begin traversing the scopes, layer (0).
+*Verdi* : Enable +all dumping.
+*Verdi* : End of traversing.
+UVM_INFO @ 0: reporter [RNTST] Running test hello_world...
+mcuplus_tb_top.u_atm.print_msg:0:/home/felix/projects/mcuplus/digital/dv/script/grievous.py -t hello_world -w -c
+mcuplus:/home/felix/projects/mcuplus/digital
+/home/felix/sim/mcuplus//hello_world
+12.31 11:41:38
+UVM_INFO @ 0: reporter [TIMOUTSET] '+UVM_TIMEOUT=10000000000,NO' provided on the command line is being applied.
+UVM_INFO @ 0: reporter [MAXQUITSET] '+UVM_MAX_QUIT_COUNT=100' provided on the command line is being applied.
+UVM_INFO hello_world.sv(11) @ 0.000000 ms:  [uvm_test_top] Hello World!
+UVM_INFO hello_world.sv(17) @ 0.050000 ms:  [uvm_test_top] send_sync(100)
+UVM_INFO main0.c(7) @ 0.056615 ms:  [msgmon] hello from mcu 0
+UVM_INFO main0.c(10) @ 0.065405 ms:  [msgmon] data is 5F5E100
+UVM_INFO main0.c(13) @ 0.074585 ms:  [msgmon] data is DEADBEEF
+UVM_INFO hello_world.sv(19) @ 0.074805 ms:  [uvm_test_top] wait_for_sync(100)
+UVM_INFO hello_world.sv(21) @ 0.074805 ms:  [uvm_test_top] send_sync(100)
+UVM_INFO hello_world.sv(23) @ 0.078075 ms:  [uvm_test_top] wait_for_main()
+UVM_INFO uvm_objection.svh(1273) @ 0.078955 ms:  [TEST_DONE] 'run' phase is ready to proceed to the 'extract' phase
+UVM_INFO hello_world.sv(26) @ 0.128075 ms:  [uvm_test_top] Goodbye World!
+
+--- UVM Report Summary ---
+
+Quit count :     0 of   100
+** Report counts by severity
+UVM_INFO :   13
+UVM_WARNING :    0
+UVM_ERROR :    0
+UVM_FATAL :    0
+** Report counts by id
+[MAXQUITSET]     1
+[RNTST]     1
+[TEST_DONE]     1
+[TIMOUTSET]     1
+[msgmon]     3
+[uvm_test_top]     6
+$finish called from file "/home/synopsys/vcs/O-2018.09-SP2/etc/uvm-1.1/base/uvm_root.svh", line 439.
+mcuplus_tb_top.u_atm.print_msg:0.128075 ms:/home/felix/projects/mcuplus/digital/dv/script/grievous.py -t hello_world -w -c
+mcuplus:/home/felix/projects/mcuplus/digital
+/home/felix/sim/mcuplus//hello_world
+12.31 11:41:39
+$finish at simulation time 0.128075 ms
+           V C S   S i m u l a t i o n   R e p o r t 
+Time: 128075000000 fs
+CPU Time:      2.240 seconds;       Data structure size:   2.1Mb
+Thu Dec 31 11:41:39 2026

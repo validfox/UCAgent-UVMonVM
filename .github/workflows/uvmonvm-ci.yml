@@ -77,10 +77,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Build distributions
+      - name: Install build tools
         run: |
           python -m pip install --upgrade pip
           python -m pip install build 'setuptools>=80' setuptools-scm wheel pytest
+      - name: Build sdist and wheel
+        run: |
+          python -m build --outdir dist
       - name: Verify wheel/sdist contain UVMonVM (and no ToffeeUT, no plugin tests)
         run: |
           python - <<'PY'
@@ -93,7 +96,9 @@ jobs:
               'ucagent/applications/UVMonVM/src/uvmonvm/plugin.py',
               'ucagent/applications/UVMonVM/src/uvmonvm/workflows/uvm_ut.yaml',
               'ucagent/applications/UVMonVM/src/uvmonvm/guide_doc/ut_stages.md',
+              'ucagent/applications/UVMonVM/src/uvmonvm/guide_doc/hello_world_c_sv.md',
               'ucagent/applications/UVMonVM/src/uvmonvm/fixtures/receipts/sim_hello_world_result.json',
+              'ucagent/applications/UVMonVM/src/uvmonvm/fixtures/receipts/sim_hello_world_latest_sim.log',
           ]
           missing = [n for n in required if n not in names]
           assert not missing, f'wheel missing: {missing}'
