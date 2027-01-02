@@ -43,6 +43,8 @@ un_write_dirs:
 - digital/dv/tests/uart_capture_test
 - digital/dv/tests/uart_trial_test
 - digital/dv/tests/swd_test
+# Receipts are written by UvmRun only (2027-01-02): the agent must never edit/craft files there.
+- ai-docs/receipts
 guide_doc:
   enable: true
   core_copy_policy:
@@ -155,6 +157,7 @@ stage:
   task:
   - 用 UvmRun(mode='single', test='<smoke-test>', receipt_name='compile') 触发 gsim（编译随单测发生）；回执归档在 {OUT}/receipts/compile/{result.json, latest_sim.log, receipt.json}。
   - 用 UvmResult(action='show', receipt='{OUT}/receipts/compile/result.json') 确认 review.ok 与 compile_ok=true；compile_ok 不为 true 时修环境后重跑 UvmRun，不要手改回执。
+  - 不要传 block（本项目顶层验证 block 为空；传不存在的 block 会立即失败且没有有用报错）。回执丢失/为空时，用与上次成功完全相同的参数原样重跑 UvmRun 即可恢复回执，不要改其它参数碰运气。UvmRun/UvmResult 返回中的 error_code（UNKNOWN_BLOCK/IDENTICAL_FAILED_RETRY）、changed_since_last_success、previous_receipt_dir 字段是明确的下一步指令：先按它回退参数，不要自己另造文件。
   - 若编译报缺 design 文件/模块：先看是否已有 status=pass 的 gsim 单测或回归回执（{OUT}/receipts/ 下）——有则说明 design 文件大概率已在仿真里（规则 ⑭），按回执日志找真实原因；不要新建 digital/dv/etc/rtl.f，也不要自己改 sim.setup。
   - 若项目是 SoC 且固件编译失败：查看回执目录里的 gcc_0.log（UvmRun 会把 gcc_0.log 一并归档到 {OUT}/receipts/<name>/），按报错修 digital/dv/tests/<new>/src_mcu0/main.c 后重跑 UvmRun。
   output_files:

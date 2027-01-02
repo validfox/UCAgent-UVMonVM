@@ -92,7 +92,18 @@ class UvmResult(UCTool):
                 "error": "receipt is required for action=show",
                 "next_action": "Pass a workspace-relative path like ai-docs/receipts/smoke/result.json.",
             }
-        target = (root / receipt).resolve()
+        # Lexical containment only: do NOT Path.resolve() the target. In adopt-mode workspaces
+        # {OUT} (ai-docs) is a junction/symlink to the shared project, so resolving it would move the
+        # path outside the workspace root and reject every real receipt (PATH_OUTSIDE_WORKSPACE bug).
+        raw = Path(str(receipt).strip().replace("\\", "/"))
+        if raw.is_absolute() or ".." in raw.parts:
+            return {
+                "ok": False,
+                "error_code": "PATH_OUTSIDE_WORKSPACE",
+                "error": "receipt must be a workspace-relative path without '..' segments",
+                "next_action": "Use a workspace-relative receipts path like ai-docs/receipts/compile/result.json.",
+            }
+        target = root / raw
         try:
             relative = target.relative_to(root).as_posix()
         except ValueError:

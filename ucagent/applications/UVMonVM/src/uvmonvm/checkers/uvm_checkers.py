@@ -29,7 +29,10 @@ DEFAULT_OUTPUT = "ai-docs"
 DEFAULT_TARGET = 100.0
 _CLASS_EXTENDS = re.compile(r"\bclass\s+([A-Za-z_]\w*)\s+extends\s+([A-Za-z_]\w*)")
 # Source-like files that must never be dropped into {OUT}/receipts (written by UvmRun only).
-_RECEIPT_JUNK_SUFFIXES = (".sv", ".svh", ".v", ".vh", ".f")
+# Receipt dirs are written by UvmRun only: anything that is not a known UvmRun artifact
+# (e.g. an agent-crafted sim.setup / *.sv / fake result copy) fails every stage gate.
+_UVMRUN_RECEIPT_FILES = {"result.json", "grievous.log", "latest_sim.log", "receipt.json",
+                         "dashboard.html", "gcc_0.log", "gcc_1.log", "failed_run.json"}
 
 
 def _uvm_test_class_names(root: Path) -> set:
@@ -109,18 +112,27 @@ class _UvmChecker(Checker):
         return f"{self.output_dir}/{name}"
 
     def _receipt_junk(self) -> List[str]:
-        """Flag agent-written source files under {OUT}/receipts (only UvmRun outputs belong there)."""
+        """Flag agent-written files under {OUT}/receipts (only UvmRun artifacts belong there).
+
+        Hidden dirs (``.previous/``, retired receipts) are skipped; known UvmRun artifact names pass.
+        """
         receipts = self._root() / self.output_dir / "receipts"
         if not receipts.is_dir():
             return []
         issues: List[str] = []
         for path in sorted(receipts.rglob("*")):
-            if path.is_file() and path.suffix.lower() in _RECEIPT_JUNK_SUFFIXES:
-                rel = path.relative_to(self._root()).as_posix()
-                issues.append(
-                    f"unexpected source file under {self.output_dir}/receipts: {rel} "
-                    f"(receipts are written by UvmRun only; write .sv/.f only under digital/dv)"
-                )
+            if not path.is_file():
+                continue
+            rel_parts = path.relative_to(receipts).parts
+            if any(part.startswith(".") for part in rel_parts):
+                continue
+            if path.name.lower() in _UVMRUN_RECEIPT_FILES:
+                continue
+            rel = path.relative_to(self._root()).as_posix()
+            issues.append(
+                f"unexpected file under {self.output_dir}/receipts: {rel} "
+                f"(receipts are written by UvmRun only; write your files under digital/dv or {self.output_dir} docs)"
+            )
         return issues
 
     def _verdict(self, issues: List[str], **extra: Any) -> tuple:

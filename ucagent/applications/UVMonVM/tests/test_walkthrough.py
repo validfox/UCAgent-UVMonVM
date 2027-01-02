@@ -342,17 +342,33 @@ def test_env_generate_requires_a_clean_compile_receipt(tmp_path):
 
 
 def test_source_file_written_under_receipts_is_rejected(tmp_path):
-    """Agent must not dump .sv/.f drafts into {OUT}/receipts (e.g. ai-docs/receipts/compile)."""
+    """Agent must not dump drafts into {OUT}/receipts (e.g. ai-docs/receipts/compile)."""
     workspace = build_valid_workspace(tmp_path / "ws")
     junk = workspace / "ai-docs" / "receipts" / "compile" / "mcuplus_uart_uvc_package.sv"
     junk.write_text("package mcuplus_uart_uvc_package;\nendpackage\n", encoding="utf-8")
     ok, info = _check_stage(workspace, "env_generate")
     assert ok is False
-    assert "unexpected source file under ai-docs/receipts" in str(info)
+    assert "unexpected file under ai-docs/receipts" in str(info)
     assert "mcuplus_uart_uvc_package.sv" in str(info)
     ok, info = _check_stage(workspace, "compile")
     assert ok is False
-    assert "unexpected source file under ai-docs/receipts" in str(info)
+    assert "unexpected file under ai-docs/receipts" in str(info)
+
+
+def test_agent_setup_and_retired_receipts_under_receipts_dir(tmp_path):
+    """Only UvmRun artifacts pass the receipts gate; .previous/ retirements are not flagged (2027-01-02)."""
+    workspace = build_valid_workspace(tmp_path / "ws")
+    rec = workspace / "ai-docs" / "receipts" / "compile"
+    rec.mkdir(parents=True, exist_ok=True)
+    (rec / "sim.setup").write_text("DESIGN_FILES:\n", encoding="utf-8")  # task-6 doom-loop junk
+    prev = rec / ".previous"
+    prev.mkdir()
+    (prev / "result.json").write_text("{}", encoding="utf-8")
+    (prev / "latest_sim.log").write_text("UVM Report Summary\n", encoding="utf-8")
+    ok, info = _check_stage(workspace, "env_generate")
+    assert ok is False
+    assert "ai-docs/receipts/compile/sim.setup" in str(info)
+    assert ".previous" not in str(info)  # retired receipts are evidence, not junk
 
 
 def test_test_extending_project_base_test_is_accepted(tmp_path):

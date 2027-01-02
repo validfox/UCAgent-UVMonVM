@@ -270,8 +270,11 @@ def review_receipt(path: "str | Path") -> Dict[str, Any]:
 
 
 def list_receipts(receipts_dir: "str | Path") -> List[Path]:
-    """All ``result.json`` files under ``receipts_dir`` (sorted, stable)."""
+    """All ``result.json`` files under ``receipts_dir`` (sorted, stable; hidden dirs like ``.previous`` skipped)."""
     root = Path(receipts_dir)
     if not root.is_dir():
         return []
-    return sorted(path for path in root.glob("**/result.json") if path.is_file())
+    return sorted(
+        path for path in root.glob("**/result.json") if path.is_file()
+        and not any(part.startswith(".") for part in path.relative_to(root).parts)
+    )

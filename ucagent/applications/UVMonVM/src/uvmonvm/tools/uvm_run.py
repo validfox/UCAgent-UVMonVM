@@ -14,6 +14,29 @@ from ..wrapper.result import review_receipt
 RECEIPT_NAMES = ("compile", "smoke", "case_run", "coverage", "final_regression")
 DEFAULT_RECEIPT = {"single": "smoke", "regression": "case_run"}
 
+# Per-workspace memory of the last successful / failed invocation (anti-doom-loop helpers, 2027-01-02):
+# small models repeat an identical failing call or silently drift parameters; the tool answers with
+# the exact diff against the last working arguments instead of another opaque gsim failure.
+_RUN_STATE: Dict[str, Dict[str, Any]] = {}
+_COMPARE_KEYS = ("mode", "test", "regr_list", "group", "block", "seed", "cov", "wave", "clean", "receipt_name")
+# timeout_s/save are excluded from the retry signature on purpose: only changing the timeout to dodge
+# the identical-retry guard is exactly the failure pattern this guard exists for.
+
+
+def _run_args(mode: str, test: str, regr_list: str, group: str, block: str, cov: bool, wave: bool,
+              clean: bool, seed: str, receipt_name: str) -> Dict[str, Any]:
+    return {"mode": mode, "test": test, "regr_list": regr_list, "group": group, "block": block,
+            "cov": cov, "wave": wave, "clean": clean, "seed": seed, "receipt_name": receipt_name}
+
+
+def _signature(args: Dict[str, Any]) -> tuple:
+    return tuple(args[key] for key in _COMPARE_KEYS)
+
+
+def _changed_since_success(args: Dict[str, Any], last_success: Dict[str, Any]) -> Dict[str, List[Any]]:
+    return {key: [last_success.get(key), args.get(key)] for key in _COMPARE_KEYS
+            if last_success.get(key) != args.get(key)}
+
 
 class UvmRunArgs(BaseModel):
     """Arguments of the remote gsim execution tool."""
@@ -110,6 +133,43 @@ class UvmRun(UCTool):
                 "next_action": "Fix the arguments: gsim flags must not start with '-', receipt_name must be one of "
                                f"{list(RECEIPT_NAMES)}, single needs test, regression needs regr_list/group.",
             }
+        args = _run_args(mode, test.strip(), regr_list.strip(), group.strip(), block.strip(),
+                         bool(cov), bool(wave), bool(clean), str(seed or "").strip(), name)
+        state = _RUN_STATE.setdefault(str(root), {})
+
+        # Identical-failed-retry guard: rerunning the exact same failing invocation (ignoring the
+        # timeout) cannot produce a different result -- point the model at its own change instead.
+        if state.get("last_failed_signature") == _signature(args):
+            last_success = state.get("last_success") or {}
+            payload = {
+                "ok": False,
+                "error_code": "IDENTICAL_FAILED_RETRY",
+                "error": "this invocation has the same parameters as the previous failed UvmRun "
+                         "(only timeout/save may differ); rerunning it unchanged cannot succeed",
+                "last_success": last_success or None,
+                "changed_since_last_success": _changed_since_success(args, last_success) if last_success else None,
+                "next_action": "Diff your parameters against last_success and revert the changed ones "
+                               "(usually drop block for a top-level project), or fix a different root cause.",
+            }
+            return payload
+
+        # Unknown-block guard: gsim fails within seconds on -b <missing block> and the error text does
+        # not say why, so reject it here with the concrete fact and the working invocation.
+        blk = block.strip()
+        if blk and not any(
+            (root / cand / blk).is_dir() for cand in ("digital/design", "digital/dv")
+        ) and not (root / blk / "dv").is_dir():
+            last_success = state.get("last_success") or {}
+            return {
+                "ok": False,
+                "error_code": "UNKNOWN_BLOCK",
+                "error": f"block '{blk}' does not exist (no digital/design/{blk}, digital/dv/{blk} or {blk}/dv "
+                         "directory); gsim -b would fail immediately without producing a receipt",
+                "last_success": last_success or None,
+                "changed_since_last_success": _changed_since_success(args, last_success) if last_success else None,
+                "next_action": "Top-level projects must not pass block: rerun UvmRun with block omitted/empty "
+                               "(the same arguments as the last successful run).",
+            }
         try:
             prefs: Dict[str, Any] = remote_load_preferences() or {}
         except Exception as error:  # noqa: BLE001 - report the configuration problem to the model
@@ -183,12 +243,28 @@ class UvmRun(UCTool):
             "result_review": review,
             "stdout_tail": result.get("stdout_tail", ""),
         }
+        if ok:
+            state["last_success"] = dict(args)
+            state.pop("last_failed_signature", None)
         if not ok:
             payload["error_code"] = "REMOTE_RUN_FAILED"
             payload["error"] = "; ".join(review["issues"]) or "gsim run produced no valid receipt"
+            last_success = state.get("last_success") or {}
+            changed = _changed_since_success(args, last_success) if last_success else {}
+            if changed:
+                payload["changed_since_last_success"] = changed
+            previous = str(result.get("previous_receipt_dir") or "")
+            if previous:
+                payload["previous_receipt_dir"] = previous
             payload["next_action"] = (
                 "Read the result review issues and gsim stdout tail, fix the environment or test, then rerun UvmRun."
+                + (" First revert changed_since_last_success to the last successful values "
+                   "(or rerun with exactly those arguments); the previous receipt is preserved under "
+                   f"{previous}." if changed or previous else "")
             )
+            if not bool(result.get("timed_out")):
+                # Deterministic failure: remember it so an identical rerun is rejected with guidance.
+                state["last_failed_signature"] = _signature(args)
         return payload
 
 

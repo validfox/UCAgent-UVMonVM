@@ -159,7 +159,8 @@ SoC 项目的 `{OUT}/test_plan.md` 必须加一节，每个 TC 一行：
 
 - 参数：`mode`（`single`｜`regression`）、`test`（single 必填，且必须是 `digital/dv/tests/<test>/<test>.sv` 下已存在的 test 名）、`regr_list`/`group`（regression 必填，`group` 要与 `digital/dv/regr/<list>` 的分组一致）、`block`（模块级目录名，由用户指定；**顶层项目不传 block**，空=顶层；不要把 UVC/环境/test 名当 block 填，否则 gsim 会因 `-b <不存在的 block>` 立刻失败）、`cov`（`-cov -cm`）、`wave`（`-w`）、`clean`（`-c`）、`seed`（`-s`）、`timeout_s`（默认 1200）、`receipt_name`（`compile`｜`smoke`｜`case_run`｜`coverage`｜`final_regression`；缺省 single→`smoke`，regression→`case_run`）、`save`（默认 true）。
 - 值不得以 `-` 开头。配置来自 Web `/remote/` 页保存的 `~/.ucagent/remote.json`；`linux_path` 缺省 `/home/<host 用户>/projects/<PRJ_NAME>`。
-- 回执写到 `{OUT}/receipts/<receipt_name>/`：`result.json`、`latest_sim.log`（有则）、`grievous.log`（有则）、`gcc_0.log`（有则，SoC 固件编译日志）、`receipt.json`（含 `run_id`、`input_fingerprint`、`rtl_fingerprint`、`dv_fingerprint`）。**同名覆盖**（重跑前会清掉该目录旧回执文件，失败不会留旧回执）。
+- 回执写到 `{OUT}/receipts/<receipt_name>/`：`result.json`、`latest_sim.log`（有则）、`grievous.log`（有则）、`gcc_0.log`（有则，SoC 固件编译日志）、`receipt.json`（含 `run_id`、`input_fingerprint`、`rtl_fingerprint`、`dv_fingerprint`）。**同名覆盖**：重跑前旧回执文件会移到 `<receipt_dir>/.previous/` 保留（不是删除）；失败的重跑会在回执目录写 `failed_run.json`（失败原因 + 本次参数）。`{OUT}/receipts/**` 由 UvmRun 独占写入（工具层禁写 + Checker 检查），agent 不得在其中创建/修改任何文件。
+- **失败恢复（2027-01-02）**：`UvmRun` 返回 `changed_since_last_success`（与上次成功调用的参数 diff）与 `previous_receipt_dir`（上一次成功回执的位置）时，先按 diff 回退参数（顶层项目通常是去掉 `block`），原样重跑同一命令即可恢复回执；**不要**改其它参数碰运气、不要手写回执。传了不存在的 `block` 会被工具直接拒绝（`UNKNOWN_BLOCK`），与上次失败完全相同的重跑也会被拒绝（`IDENTICAL_FAILED_RETRY`）。
 - 示例：`UvmRun(mode='single', test='hello_world', receipt_name='compile')`（编译/冒烟都用 single）；`UvmRun(mode='single', test='hello_world', receipt_name='smoke')`；`UvmRun(mode='regression', regr_list='ai.lst', group='A', cov=True, receipt_name='case_run')`（只有回归类才用 regression）。
 - 返回：`{ok, run_id, receipt, result_review{ok,issues,warnings,summary}, stdout_tail, ...}`；失败带 `error_code/error/next_action`。
 
