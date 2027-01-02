@@ -115,6 +115,10 @@ def get_chat_model_openai(
         kw["use_previous_response_id"] = False
         if kw.get("output_version") == "responses/v1":
             kw.pop("output_version")
+        # An empty reasoning_effort is a "not configured" placeholder from the settings UI;
+        # sending it verbatim makes strict gateways reject the request (HTTP 400).
+        if str(kw.get("reasoning_effort", "") or "").strip() == "":
+            kw.pop("reasoning_effort", None)
         for key in (
             "context_management",
             "include",

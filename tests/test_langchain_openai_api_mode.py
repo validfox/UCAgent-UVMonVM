@@ -19,10 +19,10 @@ class _ProbeError(Exception):
         self.body = body
 
 
-def _config(api_mode="auto", probe_timeout=10):
-    cfg = Config(
-        {'seed': 42, 'common': {'agent': {'openai': {'model_name': 'test-model', 'openai_api_key': 'test-key', 'openai_api_base': 'https://example.test/v1', 'api_mode': api_mode, 'responses_probe_timeout': probe_timeout, 'reasoning_effort': 'xhigh', 'top_p': 0.9, 'model_kwargs': {'stop': ['END']}}}}}
-    )
+def _config(api_mode="auto", probe_timeout=10, **openai_overrides):
+    openai_cfg = {'seed': 42, 'common': {'agent': {'openai': {'model_name': 'test-model', 'openai_api_key': 'test-key', 'openai_api_base': 'https://example.test/v1', 'api_mode': api_mode, 'responses_probe_timeout': probe_timeout, 'reasoning_effort': 'xhigh', 'top_p': 0.9, 'model_kwargs': {'stop': ['END']}}}}}
+    openai_cfg['common']['agent']['openai'].update(openai_overrides)
+    cfg = Config(openai_cfg)
 
     cfg = resolve_agent_config(cfg)
     cfg.un_freeze()
@@ -358,3 +358,44 @@ def test_default_openai_mode_environment_values_parse(monkeypatch):
     assert overridden["api_mode"] == "chat_completions"
     assert overridden["responses_probe_timeout"] == 2.5
     assert overridden["reasoning_effort"] == "vendor-deep-think"
+
+
+def test_chat_completions_drops_empty_reasoning_effort(monkeypatch):
+    """Empty reasoning_effort ("not configured") must not reach strict gateways (HTTP 400)."""
+    captured = []
+
+    class _FakeChatOpenAI:
+        def __init__(self, **kwargs):
+            captured.append(kwargs)
+
+    monkeypatch.setattr("langchain_openai.ChatOpenAI", _FakeChatOpenAI)
+    cfg = _config(api_mode="chat_completions", reasoning_effort="")
+    get_chat_model_openai(cfg, callbacks=None, rate_limiter=None, api_mode="chat_completions")
+    assert captured, "ChatOpenAI must be constructed"
+    assert "reasoning_effort" not in captured[0]
+
+
+def test_chat_completions_drops_whitespace_reasoning_effort(monkeypatch):
+    captured = []
+
+    class _FakeChatOpenAI:
+        def __init__(self, **kwargs):
+            captured.append(kwargs)
+
+    monkeypatch.setattr("langchain_openai.ChatOpenAI", _FakeChatOpenAI)
+    cfg = _config(api_mode="chat_completions", reasoning_effort="  ")
+    get_chat_model_openai(cfg, callbacks=None, rate_limiter=None, api_mode="chat_completions")
+    assert "reasoning_effort" not in captured[0]
+
+
+def test_chat_completions_keeps_a_valid_reasoning_effort(monkeypatch):
+    captured = []
+
+    class _FakeChatOpenAI:
+        def __init__(self, **kwargs):
+            captured.append(kwargs)
+
+    monkeypatch.setattr("langchain_openai.ChatOpenAI", _FakeChatOpenAI)
+    cfg = _config(api_mode="chat_completions", reasoning_effort="medium")
+    get_chat_model_openai(cfg, callbacks=None, rate_limiter=None, api_mode="chat_completions")
+    assert captured[0]["reasoning_effort"] == "medium"
